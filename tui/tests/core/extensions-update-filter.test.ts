@@ -68,6 +68,11 @@ describe('extension update eligibility', () => {
 			skipped: 0
 		});
 	});
+	test('single and batch updates send a rollback pin to the shared core update policy', () => {
+		const target = {...item('pi-claude-bridge', '0.11.0', '0.13.1'), source: 'npm:pi-claude-bridge@0.11.0'};
+		expect(press('enter', [target]).actions).toEqual([{kind: 'update', name: target.name, source: target.source}]);
+		expect(press('a', [target]).actions).toEqual([{kind: 'update-all', targets: [{name: target.name, source: target.source}]}]);
+	});
 	test('install runs without confirmation', () => {
 		const target = {...item('extension', '', '2.0.0'), installed: false};
 		expect(press('enter', [], [target])).toEqual({

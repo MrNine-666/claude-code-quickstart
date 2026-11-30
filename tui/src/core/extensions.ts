@@ -7,7 +7,7 @@ import {
 	type ProgressCallback
 } from './exec.js';
 import {detectTool, TOOL_DEFINITIONS} from './tools-install.js';
-import {inspectPiPackageInstallation, parsePiPackageSource} from './pi-package-source.js';
+import {inspectPiPackageInstallation, parsePiPackageSource, readInstalledPiPackageManifest} from './pi-package-source.js';
 import {piAgentDir} from './paths.js';
 import {parseSemver, semverCompare} from './semver.js';
 
@@ -583,10 +583,42 @@ export async function installPiPackage(
 	}
 }
 
+export function piPackageUpdateArgs(source: string): readonly string[] {
+	const parsed = parsePiPackageSource(source);
+	// Pi update respects saved npm constraints; an explicit TUI update follows the displayed latest instead.
+	if (parsed.ok && parsed.data.kind === 'npm' && parsed.data.version && parsed.data.version !== 'latest') {
+		return ['install', `${parsed.data.identity}@latest`, '--no-approve'];
+	}
+	return ['update', '--extension', source];
+}
+
 export async function updatePiPackage(name: string, deps: ExtensionCommandDeps = {}, onProgress?: ProgressCallback): Promise<ExecResult> {
-	const exec = deps.exec ?? execCommand;
-	const result = await runPiCommand(['update', '--extension', name], name, deps, onProgress);
-	await reconcilePiPackage(name, true, exec);
+	const exec: typeof execCommand = (command, args, options) =>
+		(deps.exec ?? execCommand)(command, args, {
+			...options,
+			signal: deps.signal,
+			env: {...process.env, PI_CODING_AGENT_DIR: piAgentDir()}
+		});
+	if (deps.signal) throwIfAborted(deps.signal);
+	const args = piPackageUpdateArgs(name);
+	const replacingConstraint = args[0] === 'install';
+	const target = replacingConstraint ? args[1]! : name;
+	const latest = replacingConstraint ? await inspectPiPackage(target, exec) : null;
+	if (replacingConstraint && !parseSemver(latest?.version)) throw new Error(`无法确定 ${name} 的最新版本`);
+	const result = await runPiCommand(args, name, deps, onProgress);
+	const packages = await reconcilePiPackage(target, true, exec);
+	if (replacingConstraint) {
+		const version = readInstalledPiPackageManifest(target)?.version;
+		if (
+			!packages.includes(displayPackageName(target)) ||
+			typeof version !== 'string' ||
+			!parseSemver(version) ||
+			semverCompare(version, latest!.version) < 0
+		) {
+			throw new Error(`Pi package 更新状态复核失败：${name} 未解除版本约束或未安装最新版本 ${latest!.version}`);
+		}
+	}
+	if (deps.signal) throwIfAborted(deps.signal);
 	return result;
 }
 

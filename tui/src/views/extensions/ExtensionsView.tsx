@@ -13,7 +13,13 @@ import {
 	toast,
 	type BusyOverlayState
 } from '../../components/index.js';
-import {piPackageDetailsUrl, piResourceLabel, piExtensionUpdateStatus, type PiExtensionPackage} from '../../core/extensions.js';
+import {
+	piPackageDetailsUrl,
+	piPackageUpdateArgs,
+	piResourceLabel,
+	piExtensionUpdateStatus,
+	type PiExtensionPackage
+} from '../../core/extensions.js';
 import {openExternalFile} from '../../core/open-file.js';
 import {createExtensionsService, type ExtensionsService} from '../../services/extensions-service.js';
 import {AGENT_CONTEXT_LABELS, type AgentContext} from '../../state/manage-state.js';
@@ -424,13 +430,13 @@ function extensionBusyTitle(action: PendingExtensionAction): string {
 
 function extensionCommand(action: PendingExtensionAction): string {
 	if (action.kind === 'update-all') {
-		return `pi update --extension <需更新或版本未知扩展>（共 ${action.targets.length} 个）`;
+		return `逐个更新 ${action.targets.length} 个 Pi 扩展（npm 旧版本约束将改为 @latest）`;
 	}
 	const source = action.source.startsWith('npm:') ? action.source : `npm:${action.source}`;
 	return action.kind === 'install'
 		? `pi install ${source}`
 		: action.kind === 'update'
-			? `pi update --extension ${action.source}`
+			? `pi ${piPackageUpdateArgs(action.source).join(' ')}`
 			: `pi remove ${source}`;
 }
 
