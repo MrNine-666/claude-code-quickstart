@@ -334,9 +334,13 @@ export function preferredSkillContentPath(value: SkillStorageInspection): string
 	return value.canonicalValid ? value.canonicalPath : value.claudeValid ? value.claudePath : undefined;
 }
 
-/** Antigravity App/CLI 共用的唯一物理安装目标。 */
+/** Antigravity App/CLI 共用的唯一物理安装根。 */
+export function agySkillsRoot(options: SkillStorageOptions = {}): string {
+	return join(options.homeDir ?? resolveHome(), '.gemini', 'config', 'skills');
+}
+
 export function agySkillPath(name: string, options: SkillStorageOptions = {}): string {
-	return join(options.homeDir ?? resolveHome(), '.gemini', 'config', 'skills', name);
+	return join(agySkillsRoot(options), name);
 }
 
 /** 只核对本次同名路径的依赖，不补录安装事实；断链也按 readlink 识别。 */

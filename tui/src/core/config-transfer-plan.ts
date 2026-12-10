@@ -104,6 +104,7 @@ import {
 } from './paths.js';
 import {importPiProvidersSection, type PiProvidersSection, snapshotPiProvidersSection} from './pi-provider.js';
 import {resolveSkillLockPath} from './skills-lock-metadata.js';
+import {agySkillsRoot} from './skills-storage.js';
 import {
 	type ClaudeProvidersSection,
 	importClaudeProvidersSection,
@@ -876,7 +877,7 @@ function categoryTargetPaths(tool: TransferTool, category: string, data: unknown
 		// 启停复用 MCP owner，启用缺失条目前会补录 vault。
 		if (category === 'mcp') return [agyMcpConfigPath(), vaultPath()];
 		// 只写 Antigravity 独立副本与按名称共享的官方 lock。
-		if (category === 'skills') return [join(resolveHome(), '.gemini', 'config', 'skills'), skillsLockPath ?? resolveSkillLockPath()];
+		if (category === 'skills') return [agySkillsRoot(), skillsLockPath ?? resolveSkillLockPath()];
 		return category === 'providers' ? [agySettingsPath(), agyProvidersDir()] : category === 'settings' ? [agySettingsPath()] : [];
 	}
 	if (tool === 'ccq' && category === 'mcp-library') {

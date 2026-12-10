@@ -23,6 +23,7 @@ import {
 	type SkillLockSnapshot
 } from './skills-lock-metadata.js';
 import {
+	agySkillsRoot,
 	cleanupSkillSnapshot,
 	createSkillSnapshot,
 	isSafeSkillName,
@@ -107,7 +108,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function skillsRootDir(homeDir: string, root: SkillsRoot): string {
-	if (root === 'agy') return join(homeDir, '.gemini', 'config', 'skills');
+	if (root === 'agy') return agySkillsRoot({homeDir});
 	return root === 'agents' ? join(homeDir, '.agents', 'skills') : join(homeDir, '.claude', 'skills');
 }
 
@@ -467,9 +468,13 @@ export async function planSkillsImport(data: unknown, options: SkillsImportPlanO
 
 	const label = ROOT_LABELS[root];
 	const lockPath = options.lockPath ?? resolveSkillLockPath({homeDir});
-	// 只校验本分类会写入的根：Codex/Pi 与 Claude Code 可互建投影，Antigravity 只写自身。
-	const writtenRoots: readonly SkillsRoot[] = root === 'agy' ? ['agy'] : ['agents', 'claude'];
-	if (anyLinked([...writtenRoots.map(written => skillsRootDir(homeDir, written)), dirname(lockPath)])) {
+	// 只校验本分类会写入的根：Codex/Pi 与 Claude Code 可互建投影，Antigravity 只写自身；
+	// 与 agy:rules 一致，`~/.gemini/config` 是链接时也拒绝。
+	const writtenDirs =
+		root === 'agy'
+			? [skillsRootDir(homeDir, 'agy'), dirname(skillsRootDir(homeDir, 'agy'))]
+			: [skillsRootDir(homeDir, 'agents'), skillsRootDir(homeDir, 'claude')];
+	if (anyLinked([...writtenDirs, dirname(lockPath)])) {
 		return transferFail('conflict', 'Skills 目录或官方来源记录目录是链接，无法保证导入可回滚');
 	}
 

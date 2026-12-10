@@ -183,6 +183,15 @@ test('跨目标保护：名称级来源补丁、经链接改写与分类/根不�
 	expect(plan.ok && plan.data.items[0]).toMatchObject({status: 'blocked', reason: 'Antigravity 中已有不同内容的同名 Skill：pdf'});
 	expect(body(agentsDir(), 'pdf')).toContain('canonical-other');
 
+	// 与 agy:rules 一致：`~/.gemini/config` 是链接时写入会落到受管树外，阻断。
+	const external = join(home.path, 'external-config');
+	mkdirSync(external);
+	rmSync(join(home.path, '.gemini', 'config'), {recursive: true});
+	link(external, join(home.path, '.gemini', 'config'));
+	plan = await planConfigTransferImport(payloadOf([agy!]));
+	expect(plan.ok && plan.data.items[0]?.status).toBe('blocked');
+	expect(existsSync(join(external, 'skills'))).toBe(false);
+
 	// 分类与包内 root 不符：不写未选择的根。
 	plan = await planConfigTransferImport(
 		payloadOf([
