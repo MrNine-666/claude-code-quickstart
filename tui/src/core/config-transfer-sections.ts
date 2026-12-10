@@ -413,7 +413,8 @@ type RulesTool = TransferSectionTool | 'agy';
 function rulesTarget(tool: RulesTool): RulesTarget {
 	if (tool === 'agy') {
 		// 只取受管 standalone 与 config/rules 直接子 .md；嵌套、非规则文件与插件/manifest 不迁移。
-		const files = listAgyRules().files.flatMap(file => (file.state === 'missing' ? [] : [file.id]));
+		// 链接/非普通文件只在本机列身份：不导出、不在覆盖时删除。
+		const files = listAgyRules().files.flatMap(file => (file.state === 'file' ? [file.id] : []));
 		return {root: 'gemini', baseDir: agyRulesRoot(), files, dirs: []};
 	}
 	if (tool === 'cc') {
@@ -600,7 +601,14 @@ export function snapshotRulesSection(tool: RulesTool): TransferResult<RulesSecti
 		return collected;
 	}
 
-	return transferOk({entries: collected.data.entries}, collected.data.warnings);
+	if (tool !== 'agy') return transferOk({entries: collected.data.entries}, collected.data.warnings);
+	const listing = listAgyRules();
+	const skipped = listing.files.filter(file => file.state === 'unsafe').map(file => `已跳过链接或非普通文件规则：${file.id}`);
+	return transferOk({entries: collected.data.entries}, [
+		...collected.data.warnings,
+		...skipped,
+		...(listing.warning ? [listing.warning] : [])
+	]);
 }
 
 function rulesPathAllowed(tool: RulesTool, target: RulesTarget, path: string): boolean {

@@ -5,6 +5,8 @@ import {openExternalFile, type OpenExternalFileResult} from '../core/open-file.j
 import type {AgentContext} from '../state/manage-state.js';
 import {existsSync, readFileSync} from 'node:fs';
 
+import {agyRulePath} from '../core/agy-rules.js';
+
 // Antigravity App/CLI 共享规则是多文件 owner，不走下方单文件 API。
 export {
 	agyRulePath,
@@ -59,6 +61,11 @@ export function getRulesPath(target: PromptsTarget = 'cc'): string {
 /** 通过系统默认关联应用打开全局规则文件。 */
 export function openRulesFile(target: PromptsTarget = 'cc'): Promise<OpenExternalFileResult> {
 	return openExternalFile(getRulesPath(target));
+}
+
+/** 外部打开 Antigravity 规则；只用于已列为普通文件的受管 identity。 */
+export function openAgyRuleFile(id: string): Promise<OpenExternalFileResult> {
+	return openExternalFile(agyRulePath(id));
 }
 
 /** 兼容旧调用：获取 CLAUDE.md 文件路径。 */

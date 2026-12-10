@@ -104,6 +104,22 @@ test('覆盖只删除受管 standalone 与直接模块规则，保留嵌套、�
 	expect(readFileSync(claude, 'utf8')).toBe('CLAUDE-KEEP');
 });
 
+test('导出跳过链接规则并如实提示，不把外部目标打包', async () => {
+	const {planConfigTransferExport} = await import('../../src/core/config-transfer-plan.js');
+	seed('AGENTS.md', 'ROOT');
+	const external = join(home.path, 'external');
+	mkdirSync(join(external, 'rules'), {recursive: true});
+	writeFileSync(join(external, 'AGENTS.md'), 'EXTERNAL-SECRET');
+	symlinkSync(external, join(home.path, '.gemini/config'), process.platform === 'win32' ? 'junction' : 'dir');
+	const exported = await planConfigTransferExport({categories: [rules], includeCredentials: false});
+	expect(exported.ok).toBe(true);
+	if (!exported.ok) return;
+	const section = exported.data.sections[0]?.data as {entries: {path: string}[]} | undefined;
+	expect(section?.entries.map(entry => entry.path)).toEqual(['AGENTS.md']);
+	expect(exported.data.summaries[0]?.warnings.join('\n')).toContain('config/AGENTS.md');
+	expect(JSON.stringify(exported.data)).not.toContain(Buffer.from('EXTERNAL-SECRET').toString('base64'));
+});
+
 test('包外路径与链接目录阻断规则导入；旧包没有 agy 规则分类时不产生动作', async () => {
 	const {planConfigTransferImport} = await import('../../src/core/config-transfer-plan.js');
 	const entry = (path: string) => ({kind: 'file', root: 'gemini', path, contentBase64: Buffer.from('X').toString('base64'), mode: 0o644});
@@ -112,6 +128,11 @@ test('包外路径与链接目录阻断规则导入；旧包没有 agy 规则分
 		expect(blocked.ok).toBe(true);
 		if (blocked.ok) expect(blocked.data.items[0]?.status).toBe('blocked');
 	}
+	const alias = await planConfigTransferImport(
+		payload([{tool: 'agy', category: 'rules', data: {entries: [entry('CONFIG/rules/x.md')]}}])
+	);
+	expect(alias.ok).toBe(true);
+	if (alias.ok) expect(alias.data.items[0]?.status).toBe('blocked');
 	const external = join(home.path, 'external');
 	seed('config/AGENTS.md', 'EXTERNAL');
 	renameSync(join(home.path, '.gemini/config'), external);

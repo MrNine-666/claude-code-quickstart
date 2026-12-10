@@ -3,13 +3,13 @@ import type {SyntaxStyle} from '@opentui/core';
 import {useKeyboard} from '@opentui/react';
 import {Modal, ScrollList, SingleLineInput, toast, ViewHeader, type ManagedDocumentAdapter} from '../../components/index.js';
 import {ManagedDocumentView} from '../../components/managed-document/ManagedDocumentView.js';
-import {PROMPTS_COMMANDS, promptsBindings} from '../../config/keybindings.js';
-import {openExternalFile} from '../../core/open-file.js';
+import {PROMPTS_COMMANDS, promptsBindings, VIEW_COMMON_COMMANDS, viewCommonBindings} from '../../config/keybindings.js';
 import {
 	agyRulePath,
 	createAgyModuleRuleId,
 	deleteAgyRule,
 	listAgyRules,
+	openAgyRuleFile,
 	readAgyRule,
 	saveAgyRule,
 	type AgyRuleFile
@@ -42,7 +42,7 @@ function adapterFor(id: string): ManagedDocumentAdapter {
 			return {content, hasContent: content.trim().length > 0, previewContent: content};
 		},
 		createInitial: () => read() || (id.startsWith('config/rules/') ? MODULE_TEMPLATE : ''),
-		openExternal: () => openExternalFile(path),
+		openExternal: () => openAgyRuleFile(id),
 		save: content => {
 			const result = saveAgyRule(id, content);
 			return result.ok ? {ok: true} : {ok: false, error: result.error};
@@ -96,7 +96,7 @@ export function AgyRulesView({active, onSubModeChange, onExitToNav, onExitToHead
 	useKeyboard(event => {
 		if (!active || mode === 'document') return;
 		const is = (command: string) =>
-			promptsBindings.some(
+			[...promptsBindings, ...viewCommonBindings].some(
 				binding => binding.cmd === command && typeof binding.key === 'string' && matchesKeyBinding(event, binding.key)
 			);
 		if (mode === 'name') {
@@ -114,7 +114,7 @@ export function AgyRulesView({active, onSubModeChange, onExitToNav, onExitToHead
 			}
 			return;
 		}
-		if (event.name === 'escape' || event.name === 'left') onExitToNav();
+		if (is(VIEW_COMMON_COMMANDS.EXIT_TO_NAV) || is(VIEW_COMMON_COMMANDS.EXIT_TO_NAV_LEFT)) onExitToNav();
 		else if (is(PROMPTS_COMMANDS.LIST_UP)) {
 			if (cursor === 0) onExitToHeader?.();
 			else setCursor(cursor - 1);

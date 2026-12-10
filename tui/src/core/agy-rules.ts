@@ -9,7 +9,8 @@ import {resolveHome} from './paths.js';
 
 export const AGY_STANDALONE_RULES = ['AGENTS.md', 'GEMINI.md', 'config/AGENTS.md', 'config/GEMINI.md'] as const;
 const MODULE_DIR = 'config/rules';
-const MODULE_RULE = /^config\/rules\/[^/\\:*?"<>|]+\.md$/i;
+// 前缀大小写敏感：Windows 上 CONFIG/rules 与 config/rules 是同一目录，不能成为两个 identity。
+const MODULE_RULE = /^config\/rules\/[^/\\:*?"<>|]+\.[mM][dD]$/;
 const TRIGGERS = ['always_on', 'model_decision', 'glob', 'manual'];
 const UNSAFE = '规则路径是链接或非普通文件，已拒绝操作';
 
@@ -39,9 +40,13 @@ function field(frontmatter: string, key: string): string | undefined {
 	return quoted ? quoted[2] : raw.replace(/\s+#.*$/, '');
 }
 
+function frontmatterOf(content: string): string | undefined {
+	return /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(content)?.[1];
+}
+
 /** 按原生规则 frontmatter 语义校验模块规则；只检查，不改写未知键或正文。 */
 export function agyModuleRuleIssue(content: string): string | null {
-	const frontmatter = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(content)?.[1];
+	const frontmatter = frontmatterOf(content);
 	if (frontmatter === undefined) return '缺少 YAML frontmatter';
 	const trigger = field(frontmatter, 'trigger');
 	if (!trigger || !TRIGGERS.includes(trigger)) return 'trigger 必须为 always_on、model_decision、glob 或 manual';
@@ -63,8 +68,7 @@ function inspect(id: string): AgyRuleFile {
 	try {
 		const content = readFileSync(path, 'utf8');
 		const issue = agyModuleRuleIssue(content);
-		const frontmatter = /^---\r?\n([\s\S]*?)\r?\n---/.exec(content)?.[1] ?? '';
-		return {id, kind, state: 'file', ...(issue ? {issue} : {trigger: field(frontmatter, 'trigger')})};
+		return {id, kind, state: 'file', ...(issue ? {issue} : {trigger: field(frontmatterOf(content) ?? '', 'trigger')})};
 	} catch {
 		return {id, kind, state: 'unsafe'};
 	}
