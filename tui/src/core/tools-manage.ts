@@ -268,7 +268,8 @@ function projectOneSharedComponent(component: ManagedComponent): SharedManagedCo
 					context: 'pi' as const,
 					integrated: false,
 					statusHint: 'Pi 暂不支持 CodeGraph 接入'
-				}
+				},
+				agy: {context: 'agy' as const, integrated: false, statusHint: 'Antigravity CLI 不支持 CodeGraph 接入'}
 			};
 			return {
 				...component,
@@ -300,7 +301,8 @@ function projectOneSharedComponent(component: ManagedComponent): SharedManagedCo
 				context: 'pi' as const,
 				integrated: false,
 				statusHint: 'Pi 不使用 CcgWorkflow 的 Agent 注入'
-			}
+			},
+			agy: {context: 'agy' as const, integrated: false, statusHint: 'Antigravity CLI 不支持 CcgWorkflow 接入'}
 		};
 		const installedVersions = [ccIntegrated ? component.currentVersion : '', cxIntegrated ? cxVersion : ''].filter(
 			version => version !== ''
@@ -553,8 +555,8 @@ export async function uninstallComponent(
 
 	const exec = deps.exec ?? execCommand;
 	const context: AgentContext = deps.agentContext ?? 'cc';
-	if (context === 'pi' && isInjectableComponent(id)) {
-		return {id, success: false, error: `${definition.name} 不支持 Pi Agent 接入`};
+	if ((context === 'pi' || context === 'agy') && isInjectableComponent(id)) {
+		return {id, success: false, error: `${definition.name} 不支持 ${context === 'agy' ? 'Antigravity CLI' : 'Pi'} Agent 接入`};
 	}
 	if (definition.id === DSH_TOOL_ID) {
 		try {
@@ -697,8 +699,8 @@ export async function injectComponent(
 	if (!isInjectableComponent(id)) {
 		return {id, success: false, error: `${id} 不支持 per-agent 安装`};
 	}
-	if (target === 'pi') {
-		return {id, success: false, error: `${id} 不支持 Pi Agent 接入`};
+	if (target === 'pi' || target === 'agy') {
+		return {id, success: false, error: `${id} 不支持 ${target === 'agy' ? 'Antigravity CLI' : 'Pi'} Agent 接入`};
 	}
 
 	return installComponent(id, onProgress, {...deps, agentContext: target});
@@ -714,8 +716,8 @@ export async function ejectComponent(
 	if (!isInjectableComponent(id)) {
 		return {id, success: false, error: `${id} 不支持 per-agent 卸载`};
 	}
-	if (target === 'pi') {
-		return {id, success: false, error: `${id} 不支持 Pi Agent 接入`};
+	if (target === 'pi' || target === 'agy') {
+		return {id, success: false, error: `${id} 不支持 ${target === 'agy' ? 'Antigravity CLI' : 'Pi'} Agent 接入`};
 	}
 
 	return uninstallComponent(id, onProgress, {...deps, agentContext: target, fullUninstall: false});

@@ -6,17 +6,15 @@ import {
 	removeProvider,
 	switchActiveProvider
 } from '../../services/provider-service.js';
-import {
-	loadCodexProviderDisplay,
-	removeCodexProvider,
-	switchActiveCodexProvider
-} from '../../services/codex-service.js';
+import {loadCodexProviderDisplay, removeCodexProvider, switchActiveCodexProvider} from '../../services/codex-service.js';
 import {loadPiProviderDisplayData, loadPiProviderProfileByRef, removePiProvider} from '../../services/pi-provider-service.js';
 import {isOfficialLoginKey} from '../../core/codex.js';
 import {CLAUDE_OFFICIAL_KEY, type ProviderDisplayData, type ProviderDisplayProfile} from '../../core/provider.js';
 import type {ClaudeAuthOptions} from '../../core/claude-auth.js';
 import type {AgentContext} from '../../state/manage-state.js';
 import type {ProviderServiceResult} from '../../services/provider-service.js';
+import {AGY_OFFICIAL_KEY, loadAgyProviderDisplay, removeAgyProvider, switchAgyProvider} from '../../services/agy-provider-service.js';
+import type {AgyEnvironmentStore} from '../../core/agy-environment.js';
 
 export type ProviderHomeRow = {
 	readonly title?: string;
@@ -28,7 +26,7 @@ export type ProviderHomeRow = {
 };
 
 export type ProviderViewAdapter = {
-	readonly kind: 'claude' | 'codex' | 'pi';
+	readonly kind: 'claude' | 'codex' | 'pi' | 'agy';
 	readonly isCodex: boolean;
 	readonly isPi: boolean;
 	readonly loadDisplay: () => ProviderDisplayData;
@@ -66,10 +64,7 @@ function piCredentialTypeLabel(source: ProviderDisplayProfile['source']): string
 /**
  * 供应商卡片描述行：Claude Code / Codex / Pi 分别只展示各自必需的凭据事实，不再拼接模型摘要。
  */
-function providerHomeSummary(
-	profile: ProviderDisplayProfile,
-	context: {readonly isPi: boolean; readonly official: boolean}
-): string {
+function providerHomeSummary(profile: ProviderDisplayProfile, context: {readonly isPi: boolean; readonly official: boolean}): string {
 	const credential = `${profile.baseUrl || '未配置 Base URL'} · ${profile.maskedApiKey}`;
 	if (context.isPi) {
 		// 卡片只展示凭据事实（`baseUrl · 掩码凭据 · 类型` / 登录状态），不拼请求头状态。
@@ -85,7 +80,26 @@ function providerHomeSummary(
 	return credential;
 }
 
-export function createProviderViewAdapter(agentContext: AgentContext): ProviderViewAdapter {
+export function createProviderViewAdapter(agentContext: AgentContext, agyEnvironment?: AgyEnvironmentStore): ProviderViewAdapter {
+	if (agentContext === 'agy')
+		return {
+			kind: 'agy',
+			isCodex: false,
+			isPi: false,
+			migrationFailures: [],
+			loadDisplay: () => loadAgyProviderDisplay(agyEnvironment),
+			toHomeRow: profile => ({
+				key: profile.key,
+				title: profile.displayName,
+				baseUrl: profile.baseUrl,
+				maskedApiKey: profile.maskedApiKey,
+				isActive: profile.isActive,
+				summary: providerHomeSummary(profile, {isPi: false, official: profile.key === AGY_OFFICIAL_KEY})
+			}),
+			isOfficial: profile => profile?.key === AGY_OFFICIAL_KEY,
+			switchActive: key => switchAgyProvider(key, agyEnvironment),
+			remove: key => removeAgyProvider(key, agyEnvironment)
+		};
 	const isCodex = agentContext === 'cx';
 	const isPi = agentContext === 'pi';
 	const migrationFailures = isCodex || isPi ? [] : (getMigrationResult()?.failed ?? []);

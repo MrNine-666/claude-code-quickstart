@@ -7,6 +7,7 @@
 
 // JSON 契约
 import providersJson from '../../contracts/providers.json' with {type: 'text'};
+import agySettingsSchemaJson from '../../contracts/agy-settings-schema.json' with {type: 'text'};
 import mcpServersJson from '../../contracts/mcp-servers.json' with {type: 'text'};
 import claudeConfigJson from '../../contracts/claude-config.json' with {type: 'text'};
 import piConfigJson from '../../contracts/pi-config.json' with {type: 'text'};
@@ -22,6 +23,7 @@ function fileAsset(value: unknown): string {
  */
 export const EMBEDDED_CONTRACTS = new Map<string, string>([
 	['providers.json', fileAsset(providersJson)],
+	['agy-settings-schema.json', fileAsset(agySettingsSchemaJson)],
 	['mcp-servers.json', fileAsset(mcpServersJson)],
 	['claude-config.json', fileAsset(claudeConfigJson)],
 	['pi-config.json', fileAsset(piConfigJson)],

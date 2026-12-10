@@ -1,5 +1,15 @@
 import {createHash} from 'node:crypto';
 import {
+	agySettingsPath,
+	projectAgySettings,
+	readAgySettingsDocument,
+	restoreAgySettingsProjection,
+	type AgyDocument,
+	type AgySettingsDomain
+} from './agy-settings.js';
+import {importAgySettingsSection, snapshotAgySettingsSection} from './config-transfer-agy.js';
+import {agyProvidersDir} from './agy-provider.js';
+import {
 	cpSync,
 	existsSync,
 	lstatSync,
@@ -235,6 +245,23 @@ async function snapshotCategory(
 	includeCredentials: boolean,
 	options: ConfigTransferExportOptions
 ): Promise<TransferResult<CategorySnapshot>> {
+	if (tool === 'agy') {
+		if (category !== 'providers' && category !== 'settings') return transferFail('validation', 'Antigravity 分类尚未接入');
+		const result = snapshotAgySettingsSection(category, includeCredentials);
+		if (!result.ok) return result;
+		return snapshotResult(
+			tool,
+			category,
+			result.data,
+			{
+				itemCount: (result.data.text ? 1 : 0) + (result.data.profiles?.length ?? 0),
+				containsCredentials: result.data.containsCredentials,
+				excludedCredentials: [],
+				excluded: []
+			},
+			result.warnings
+		);
+	}
 	if (category === 'skills' && (tool === 'ccq' || tool === 'cc')) {
 		// 公共模块 Skills = `~/.agents/skills`（Codex / Pi 共用）；Claude Code Skills = `~/.claude/skills`。
 		const result = await snapshotSkillsSection({...options.skills, root: tool === 'ccq' ? 'agents' : 'claude'});
@@ -679,12 +706,14 @@ export async function planConfigTransferImport(
 		const noMerge = mergeUnavailable(identity.tool, identity.category);
 		const mergeFlag = noMerge ? {mergeUnavailable: noMerge} : {};
 		const skills = identity.category === 'skills';
+		const agy = identity.tool === 'agy';
 		const categoryOptions = skills
 			? withSkillsContext(previewOptions, byIdentity.get(otherSkillsKey(identity.tool))?.data)
 			: previewOptions;
-		const targetFact = skills
-			? {targetFact: categoryTargetFact(identity.tool, identity.category, section.data, categoryOptions.skills?.lockPath)}
-			: {};
+		const targetFact =
+			skills || agy
+				? {targetFact: categoryTargetFact(identity.tool, identity.category, section.data, categoryOptions.skills?.lockPath)}
+				: {};
 		const preview = await previewCategory(
 			identity.tool,
 			identity.category,
@@ -781,6 +810,9 @@ async function runCategoryImport(
 			return importCodexProvidersSection(data, {containsCredentials, dryRun});
 		case 'pi:providers':
 			return importPiProvidersSection(data, {containsCredentials, dryRun});
+		case 'agy:providers':
+		case 'agy:settings':
+			return importAgySettingsSection(category as 'providers' | 'settings', data, {containsCredentials, dryRun});
 		case 'cc:settings':
 			return importSettingsSection('cc', data, {dryRun, containsCredentials});
 		case 'cx:settings':
@@ -820,6 +852,8 @@ async function runCategoryImport(
  * 目录级 target（providers/skills/extensions）保证同一分类内的新增文件也能回滚。
  */
 function categoryTargetPaths(tool: TransferTool, category: string, data: unknown, skillsLockPath?: string): readonly string[] {
+	if (tool === 'agy')
+		return category === 'providers' ? [agySettingsPath(), agyProvidersDir()] : category === 'settings' ? [agySettingsPath()] : [];
 	if (tool === 'ccq' && category === 'mcp-library') {
 		// 契约覆盖会立即投影到各 Agent，投影目标同分类回滚。
 		return [vaultPath(), claudeJsonPath(), settingsPath(), codexConfigPath(), piMcpConfigPath(), piMcpAdapterOverridesPath()];
@@ -919,6 +953,8 @@ type CategoryTransactionSnapshotEntry = {
 };
 
 type CategoryTransactionSnapshot = {
+	/** Agy snapshots only this category's projection; never copy gcp/login state to temp. */
+	readonly agy?: {readonly domain: AgySettingsDomain; readonly projection: AgyDocument; readonly existed: boolean};
 	readonly rootDir: string;
 	readonly entries: readonly CategoryTransactionSnapshotEntry[];
 };
@@ -956,7 +992,11 @@ function copyPreservingLinks(from: string, to: string): void {
 }
 
 /** 变更前把分类的全部 target 复制到事务临时目录，并记录 missing 事实与原始摘要。 */
-function createCategorySnapshot(targets: readonly string[], tempRoot?: string): TransferResult<CategoryTransactionSnapshot> {
+function createCategorySnapshot(
+	targets: readonly string[],
+	tempRoot?: string,
+	agyDomain?: AgySettingsDomain
+): TransferResult<CategoryTransactionSnapshot> {
 	let rootDir: string;
 	try {
 		const parent = tempRoot ?? tmpdir();
@@ -966,8 +1006,17 @@ function createCategorySnapshot(targets: readonly string[], tempRoot?: string): 
 		return transferFail('io', '导入事务临时目录创建失败');
 	}
 
+	let agy: CategoryTransactionSnapshot['agy'];
+	if (agyDomain) {
+		const read = readAgySettingsDocument();
+		if (!read.ok) {
+			cleanupTransactionDir(rootDir);
+			return transferFail('conflict', read.error);
+		}
+		agy = {domain: agyDomain, projection: projectAgySettings(read.data.document, agyDomain), existed: read.data.status === 'valid'};
+	}
 	const entries: CategoryTransactionSnapshotEntry[] = [];
-	for (const [index, targetPath] of targets.entries()) {
+	for (const [index, targetPath] of targets.filter(path => !agyDomain || path !== agySettingsPath()).entries()) {
 		const existed = existsSync(targetPath);
 		const fact = digestPath(targetPath);
 		const slot = `entry-${index}`;
@@ -983,12 +1032,15 @@ function createCategorySnapshot(targets: readonly string[], tempRoot?: string): 
 		entries.push({targetPath, slot, existed, fact});
 	}
 
-	return transferOk({rootDir, entries});
+	return transferOk({rootDir, entries, ...(agy ? {agy} : {})});
 }
 
 /** 恢复分类全部 target，并用摘要复核恢复结果。 */
 function restoreCategorySnapshot(snapshot: CategoryTransactionSnapshot): {readonly ok: boolean; readonly warnings: readonly string[]} {
 	const warnings: string[] = [];
+	const nativeRestored =
+		!snapshot.agy || restoreAgySettingsProjection(snapshot.agy.domain, snapshot.agy.projection, snapshot.agy.existed);
+	if (!nativeRestored) warnings.push('Antigravity CLI 分类回滚未确认；未覆盖其他分类或本机登录字段');
 	for (const entry of snapshot.entries) {
 		try {
 			rmSync(entry.targetPath, {recursive: true, force: true});
@@ -1006,7 +1058,7 @@ function restoreCategorySnapshot(snapshot: CategoryTransactionSnapshot): {readon
 		warnings.push('导入回滚校验失败');
 	}
 
-	return {ok: restored, warnings};
+	return {ok: nativeRestored && restored, warnings};
 }
 
 // ── 导入执行（分类事务 + postflight） ────────────────────────────────────────
@@ -1100,10 +1152,10 @@ export async function applyConfigTransferImport(
 	// Skills merge 与预览时的根/lock 事实绑定；只在任何写入前复核，前序 Skills 分类的合法变化不误拒。
 	for (const item of plan.items) {
 		const key = identityKey(item.tool, item.category);
-		if (item.category !== 'skills' || !runs(key)) continue;
+		if ((item.category !== 'skills' && item.tool !== 'agy') || !runs(key)) continue;
 		const fresh = categoryTargetFact(item.tool, item.category, sections.get(key)!.data, categoryOptionsOf(item).skills?.lockPath);
 		if (fresh !== item.targetFact) {
-			return transferFail('conflict', 'Skills 目标或官方来源记录已变化，请重新预览并确认');
+			return transferFail('conflict', '导入目标或来源记录已变化，请重新预览并确认');
 		}
 	}
 	const completed: TransferCategoryIdentity[] = [];
@@ -1176,7 +1228,12 @@ export async function applyConfigTransferImport(
 		// Rules/Extensions/Skills write portable trees. Revalidate their realpath/symlink boundary
 		// immediately before taking a rollback snapshot: a plan may be stale, and snapshotting
 		// an escaped root could otherwise capture files outside the managed tree.
-		if (identity.category === 'rules' || identity.category === 'extensions' || identity.category === 'skills') {
+		if (
+			identity.tool === 'agy' ||
+			identity.category === 'rules' ||
+			identity.category === 'extensions' ||
+			identity.category === 'skills'
+		) {
 			const preflight = await runCategoryImport(
 				identity.tool,
 				identity.category,
@@ -1195,7 +1252,8 @@ export async function applyConfigTransferImport(
 
 		const snapshot = createCategorySnapshot(
 			categoryTargetPaths(identity.tool, identity.category, section.data, categoryOptions.skills?.lockPath),
-			options.tempDir
+			options.tempDir,
+			identity.tool === 'agy' ? (identity.category as AgySettingsDomain) : undefined
 		);
 		if (!snapshot.ok) {
 			failures.push({tool: identity.tool, category: identity.category, error: snapshot.error, restored: true});
@@ -1205,7 +1263,12 @@ export async function applyConfigTransferImport(
 		// Close the plan/snapshot race as far as path-based filesystem APIs allow. If the
 		// boundary changed while the snapshot was being taken, no mutation has started, so
 		// discard the snapshot rather than attempting a rollback through the escaped root.
-		if (identity.category === 'rules' || identity.category === 'extensions' || identity.category === 'skills') {
+		if (
+			identity.tool === 'agy' ||
+			identity.category === 'rules' ||
+			identity.category === 'extensions' ||
+			identity.category === 'skills'
+		) {
 			const postSnapshotPreflight = await runCategoryImport(
 				identity.tool,
 				identity.category,

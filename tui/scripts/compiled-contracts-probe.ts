@@ -36,12 +36,15 @@ try {
 	assertObject('claude-config.json', claudeConfig);
 
 	// 内嵌 Map 里的 Pi 契约必须能被编译模式加载。
-	for (const name of ['pi-config.json', 'pi-providers.json', 'pi-header-presets.json']) {
+	for (const name of ['pi-config.json', 'pi-providers.json', 'pi-header-presets.json', 'agy-settings-schema.json']) {
 		assertObject(name, loadContract(name));
 	}
 	if (!('Presets' in (loadContract('pi-header-presets.json') as JsonObject))) {
 		throw new Error('pi-header-presets.json 缺少 Presets');
 	}
+	const agySchema = loadContract<JsonObject>('agy-settings-schema.json');
+	assertObject('agy schema properties', agySchema.properties);
+	if (!('modelProvider' in agySchema.properties) || !('gcp' in agySchema.properties)) throw new Error('agy schema 缺少原生字段');
 	assertThrows('templates/index.json', () => loadContract('templates/index.json'));
 	for (const template of [
 		'templates/claude-md.base.md',

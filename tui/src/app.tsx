@@ -436,7 +436,13 @@ export default function App({initialThemeMode, onExit}: AppProps) {
 			return;
 		}
 
-		if (busyOverlay !== null || updateDialogOpen) {
+		if (
+			busyOverlay !== null ||
+			updateDialogOpen ||
+			viewSubMode === 'unsaved-confirm' ||
+			viewSubMode === 'form-agy' ||
+			viewSubMode === 'edit-agy'
+		) {
 			return;
 		}
 
@@ -484,7 +490,7 @@ export default function App({initialThemeMode, onExit}: AppProps) {
 
 	// 共享双侧模块（Tools / MCP）隐藏 Header：残留 header 焦点强制回 view，Header 不渲染。
 	const hideAgentHeader = AGENT_HEADER_HIDDEN_MODULES.has(displayMenuId);
-	const piOnlyModule = displayMenuId === 'extensions';
+	const piOnlyModule = displayMenuId === 'extensions' && state.agentContext !== 'agy';
 	const moduleAgentContext: AgentContext = piOnlyModule ? 'pi' : state.agentContext;
 	const visibleHeaderContexts: readonly AgentContext[] = piOnlyModule ? ['pi'] : AGENT_CONTEXT_ORDER;
 	const effectiveFocus = hideAgentHeader && state.focus === 'header' ? 'view' : state.focus;
@@ -1044,7 +1050,33 @@ function footerShortcuts(
 	return viewShortcuts(displayMenuId, viewSubMode);
 }
 
-// 右侧内容区路由：七个模块视图
+function UnavailableAgyModule({
+	active,
+	moduleId,
+	onSubModeChange,
+	onExitToNav,
+	onExitToHeader
+}: {
+	readonly moduleId: string;
+	readonly active: boolean;
+	readonly onSubModeChange: (mode: string) => void;
+	readonly onExitToNav: () => void;
+	readonly onExitToHeader: () => void;
+}) {
+	useEffect(() => {
+		if (active) onSubModeChange('unavailable');
+	}, [active, onSubModeChange]);
+	useKeyboard(event => {
+		if (!active) return;
+		if (event.name === 'escape' || event.name === 'left') onExitToNav();
+		if (event.name === 'up') onExitToHeader();
+	});
+	return (
+		<text fg={colors.warning}>{moduleId === 'prompts' ? 'Antigravity 共享全局规则尚未接入' : 'Antigravity CLI 暂不支持扩展管理'}</text>
+	);
+}
+
+// 右侧内容区路由：八个模块视图
 function ModuleContent({
 	moduleId,
 	agentContext,
@@ -1082,6 +1114,17 @@ function ModuleContent({
 	readonly onExitToHeader: () => void;
 	readonly syntaxStyle: SyntaxStyle | null;
 }) {
+	if (agentContext === 'agy' && (moduleId === 'prompts' || moduleId === 'extensions')) {
+		return (
+			<UnavailableAgyModule
+				moduleId={moduleId}
+				active={active}
+				onSubModeChange={onSubModeChange}
+				onExitToNav={onExitToNav}
+				onExitToHeader={onExitToHeader}
+			/>
+		);
+	}
 	// agentContext 管道已就绪：Tools 视图已消费（Phase 3）；Provider/Config/Prompts/MCP/Skills
 	// 视图在 Phase 5-8 逐步落地 agent-aware service 时接入。
 	// 根据 moduleId 渲染对应的视图组件

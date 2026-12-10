@@ -18,6 +18,7 @@ export type LifecycleCommand = {
 
 /** agentContext 内部短名 → CodeGraph/官方 `--target` 全称。 */
 export function agentTarget(context: AgentContext): 'claude' | 'codex' {
+	if (context === 'agy') throw new Error('Antigravity CLI 不支持 CodeGraph target');
 	if (context === 'pi') {
 		throw new Error('Pi Agent 不支持 CodeGraph target');
 	}
@@ -53,6 +54,7 @@ export function codeGraphRemoveCliCommands(): readonly LifecycleCommand[] {
 
 /** CcgWorkflow 官方非交互安装/接入命令。 */
 export function ccgWorkflowInstallCommands(context: AgentContext, claudeInstallDir: string): readonly LifecycleCommand[] {
+	if (context === 'agy') throw new Error('Antigravity CLI 不支持 CcgWorkflow 接入');
 	if (context === 'cx') {
 		return [{cmd: 'npx', args: ['--yes', 'ccg-workflow', 'codex-mode', 'install']}];
 	}
@@ -81,6 +83,7 @@ export function ccgWorkflowInstallCommands(context: AgentContext, claudeInstallD
 
 /** CcgWorkflow 官方非交互卸载命令。 */
 export function ccgWorkflowUninstallCommands(context: AgentContext): readonly LifecycleCommand[] {
+	if (context === 'agy') throw new Error('Antigravity CLI 不支持 CcgWorkflow 接入');
 	if (context === 'cx') {
 		return [{cmd: 'npx', args: ['--yes', 'ccg-workflow', 'codex-mode', 'uninstall']}];
 	}

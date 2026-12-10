@@ -246,6 +246,7 @@ function hasRuntimeCredentials(config: Record<string, unknown> | undefined): boo
 
 /** 计算所有 MCP Server 状态（Custom/Active/Disabled/Missing/Unknown，按优先级排序）。 */
 export function computeStatus(agentContext: AgentContext = 'cc'): McpStatusRow[] {
+	if (agentContext === 'agy') throw new Error('Antigravity 共享 MCP 尚未接入');
 	if (agentContext === 'pi') {
 		return computePiStatus();
 	}
@@ -402,7 +403,8 @@ export function computeSharedStatus(): readonly McpSharedRow[] {
 			injectByAgent: {
 				cc: {...cc, supported: true},
 				cx,
-				pi
+				pi,
+				agy: {active: false, disabled: false, supported: false, reason: 'Antigravity 共享 MCP 尚未接入'}
 			}
 		});
 	}
@@ -462,6 +464,7 @@ export type McpServerDetail = {
 
 /** 收集单个 MCP Server 的详情（契约定义 + 当前 config + vault + permission）。 */
 export function getServerDetail(serverId: string, agentContext: AgentContext = 'cc'): McpServerDetail {
+	if (agentContext === 'agy') throw new Error('Antigravity 共享 MCP 尚未接入');
 	const contract = loadMcpContract();
 	const definition = contract.servers[serverId] ?? null;
 	const runtimeServers = agentContext === 'cx' ? readCodexMcpServers() : agentContext === 'cc' ? (readClaudeJson().mcpServers ?? {}) : {};
@@ -606,6 +609,7 @@ function readSettingsForWrite(): {settings: Record<string, unknown>; allow: stri
 
 /** 禁用 MCP Server（Claude：备份到 vault → 移除 .claude.json + permission；Codex：写 enabled=false）。 */
 export function disableServer(serverId: string, agentContext: AgentContext = 'cc'): McpActionResult {
+	if (agentContext === 'agy') return {Success: false, ServerId: serverId, Status: 'Unsupported: Antigravity 共享 MCP 尚未接入'};
 	if (agentContext === 'pi') {
 		syncRuntimeMcpToVault(agentContext);
 		return writePiServerOverride(serverId, false);
@@ -682,6 +686,7 @@ function disableClaudeServer(serverId: string): McpActionResult {
 
 /** 启用 MCP Server（Claude：从 vault 恢复 config + permission；Codex：写/恢复 [mcp_servers.<id>]）。 */
 export function enableServer(serverId: string, agentContext: AgentContext = 'cc'): McpActionResult {
+	if (agentContext === 'agy') return {Success: false, ServerId: serverId, Status: 'Unsupported: Antigravity 共享 MCP 尚未接入'};
 	if (agentContext === 'pi') {
 		syncRuntimeMcpToVault(agentContext);
 		return writePiServerOverride(serverId, true);
@@ -788,6 +793,7 @@ function enableClaudeServer(serverId: string): McpActionResult {
 
 /** 删除 MCP Server（confirmed=false 返回 NeedConfirmation，由调用方确认）。 */
 export function removeServer(serverId: string, confirmed = false, agentContext: AgentContext = 'cc'): McpActionResult {
+	if (agentContext === 'agy') return {Success: false, ServerId: serverId, Status: 'Unsupported: Antigravity 共享 MCP 尚未接入'};
 	if (!confirmed) {
 		return {Success: false, ServerId: serverId, Status: 'NeedConfirmation'};
 	}
@@ -951,6 +957,7 @@ export function persistMcpServer(
 	definitionHashValue: string,
 	agentContext: AgentContext = 'cc'
 ): McpActionResult {
+	if (agentContext === 'agy') return {Success: false, ServerId: serverId, Status: 'Unsupported: Antigravity 共享 MCP 尚未接入'};
 	if (agentContext === 'pi') {
 		const base = loadMcpContract().servers[serverId];
 		const definition = base ? resolveEffectiveDefinition(base, 'pi') : null;

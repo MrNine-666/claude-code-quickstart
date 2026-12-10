@@ -565,7 +565,8 @@ export function uninstallSuccessPatch(
 		injectByAgent: {
 			cc: {context: 'cc', integrated: false},
 			cx: {context: 'cx', integrated: false},
-			pi: {context: 'pi', integrated: false, statusHint: 'Pi 不支持该 Agent 注入'}
+			pi: {context: 'pi', integrated: false, statusHint: 'Pi 不支持该 Agent 注入'},
+			agy: {context: 'agy', integrated: false, statusHint: 'Antigravity CLI 不支持该 Agent 注入'}
 		}
 	};
 }

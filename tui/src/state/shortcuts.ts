@@ -3,6 +3,8 @@ import type {Shortcut} from '../components/index.js';
 import {editingShortcutKey, formatShortcutKey} from '../utils/keyboard.js';
 import {
 	CONFIG_COMMANDS,
+	UNSAVED_COMMANDS,
+	unsavedBindings,
 	EXTENSIONS_COMMANDS,
 	HEADER_COMMANDS,
 	MCP_COMMANDS,
@@ -41,6 +43,7 @@ type ShortcutSpec = {
 
 const bindingLookup = new Map<string, readonly Binding[]>();
 for (const binding of [
+	...unsavedBindings,
 	...navBindings,
 	...headerBindings,
 	...viewCommonBindings,
@@ -98,6 +101,13 @@ export function updateButtonShortcuts(): readonly Shortcut[] {
 
 // 右侧视图：按菜单 + 子模式解析。subMode 为空时给出该视图的默认（list/grid）快捷键。
 export function viewShortcuts(menuId: ManageModuleId, subMode: ViewSubMode): readonly Shortcut[] {
+	if (subMode === 'unsaved-confirm')
+		return buildShortcuts([
+			{command: UNSAVED_COMMANDS.UP, label: '选择'},
+			{command: UNSAVED_COMMANDS.DOWN, label: '选择'},
+			{command: UNSAVED_COMMANDS.CONFIRM, label: '确认'},
+			{command: UNSAVED_COMMANDS.CANCEL, label: '继续编辑'}
+		]);
 	switch (menuId) {
 		case 'provider':
 			return providerShortcuts(subMode);
@@ -498,6 +508,16 @@ function promptsShortcuts(subMode: ViewSubMode): readonly Shortcut[] {
 }
 
 function configShortcuts(subMode: ViewSubMode): readonly Shortcut[] {
+	if (subMode === 'view-render-agy' || subMode === 'view-empty-agy')
+		return buildShortcuts([
+			{command: subMode === 'view-empty-agy' ? CONFIG_COMMANDS.ADD : CONFIG_COMMANDS.EDIT_ENTRY, label: '编辑通用设置'},
+			{command: VIEW_COMMON_COMMANDS.EXIT_TO_NAV, label: '返回菜单'}
+		]);
+	if (subMode === 'edit-agy')
+		return buildShortcuts([
+			{command: CONFIG_COMMANDS.EDITOR_SAVE, label: '保存'},
+			{command: CONFIG_COMMANDS.EDITOR_CANCEL, label: '返回/确认草稿'}
+		]);
 	if (subMode === 'view-render') {
 		return buildShortcuts([
 			{command: CONFIG_COMMANDS.PREVIEW_UP, label: '滚动'},

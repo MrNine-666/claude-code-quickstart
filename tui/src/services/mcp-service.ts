@@ -136,7 +136,10 @@ export async function loadSharedMcpStatusAsync(exec: typeof execCommand = execCo
  * 批量开关（Section 9.1）：按目标与当前实时态差异，对两侧做开启/禁用；未变侧不写。
  * targets 为草稿态（true=开启 / false=禁用）；实时态从 computeSharedStatus 派生。
  */
-export function applyMcpToggleTargets(serverId: string, targets: Readonly<Record<AgentContext, boolean>>): McpServiceResult {
+export function applyMcpToggleTargets(
+	serverId: string,
+	targets: Readonly<Record<Exclude<AgentContext, 'agy'>, boolean> & {readonly agy?: boolean}>
+): McpServiceResult {
 	try {
 		const row = computeSharedStatus().find(item => item.Id === serverId);
 		if (!row) {
@@ -168,7 +171,7 @@ export function applyMcpToggleTargets(serverId: string, targets: Readonly<Record
 /** 共享开关的 Pi-aware 异步入口；所有侧只在最终状态可对账时报告成功。 */
 export async function applyMcpToggleTargetsAsync(
 	serverId: string,
-	targets: Readonly<Record<AgentContext, boolean>>,
+	targets: Readonly<Record<Exclude<AgentContext, 'agy'>, boolean> & {readonly agy?: boolean}>,
 	exec: typeof execCommand = execCommand
 ): Promise<McpServiceResult> {
 	try {

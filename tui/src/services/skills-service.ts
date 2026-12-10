@@ -150,6 +150,7 @@ export function planSkillInstallBatches(results: readonly SearchSkillResult[]): 
 }
 
 function installAgentsForTargets(targets: readonly AgentContext[]): readonly AgentContext[] {
+	if (targets.includes('agy')) throw new Error('Antigravity 共享 Skills 尚未接入');
 	if (targets.length === 0) {
 		throw new Error('未选择安装目标');
 	}

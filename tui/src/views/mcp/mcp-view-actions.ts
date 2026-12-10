@@ -14,7 +14,7 @@ import {
 } from '../../services/mcp-service.js';
 
 export type McpViewRow = McpSharedRow;
-export type McpToggleDraft = Readonly<Record<AgentContext, boolean>>;
+export type McpToggleDraft = Readonly<Record<Exclude<AgentContext, 'agy'>, boolean> & {readonly agy?: boolean}>;
 
 export const MCP_GRID_COLUMNS = 2;
 export type McpGridDirection = 'up' | 'down' | 'left' | 'right';

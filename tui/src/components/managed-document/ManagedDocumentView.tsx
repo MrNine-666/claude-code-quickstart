@@ -4,6 +4,7 @@ import React, {useEffect, useRef, useState} from 'react';
 import {isAppModifier, isEditingModifier} from '../../utils/keyboard.js';
 import type {TextEditorHandle} from '../editor/TextareaEditor.js';
 import {toast} from '../toast.js';
+import {UnsavedChangesModal} from '../unsaved-changes-modal.js';
 import {DocumentFormView} from './DocumentFormView.js';
 import {DocumentHomeView} from './DocumentHomeView.js';
 import type {ManagedDocumentAdapter, ManagedDocumentSnapshot} from './document-types.js';
@@ -17,6 +18,7 @@ export type ManagedDocumentViewProps = {
 	readonly active: boolean;
 	/** Keep editor implementation available while a product surface is preview-only. */
 	readonly editingEnabled?: boolean;
+	readonly confirmUnsaved?: boolean;
 	readonly onSubModeChange?: (subMode: string) => void;
 	readonly onExitToNav: () => void;
 	readonly onExitToHeader?: () => void;
@@ -30,7 +32,8 @@ export function ManagedDocumentView({
 	onExitToNav,
 	onExitToHeader,
 	syntaxStyle = null,
-	editingEnabled = true
+	editingEnabled = true,
+	confirmUnsaved = false
 }: ManagedDocumentViewProps) {
 	const [snapshot, setSnapshot] = useState<ManagedDocumentSnapshot>(() => adapter.load());
 	const [mode, setMode] = useState<DocumentMode>('view');
@@ -38,6 +41,7 @@ export function ManagedDocumentView({
 	const [panel, setPanel] = useState<DocumentPanel>('editor');
 	const [focus, setFocus] = useState<DocumentFocus>('editor');
 	const [dirty, setDirty] = useState(false);
+	const [confirming, setConfirming] = useState(false);
 	const editorRef = useRef<TextEditorHandle>(null);
 	const viewScrollRef = useRef<ScrollBoxRenderable>(null);
 	const recommendationScrollRef = useRef<ScrollBoxRenderable>(null);
@@ -70,9 +74,11 @@ export function ManagedDocumentView({
 
 	useEffect(() => {
 		if (active) {
-			onSubModeChange?.(subMode);
+			onSubModeChange?.(
+				confirming ? 'unsaved-confirm' : confirmUnsaved ? (mode === 'edit' ? 'edit-agy' : `${subMode}-agy`) : subMode
+			);
 		}
-	}, [active, subMode, onSubModeChange]);
+	}, [active, subMode, onSubModeChange, confirming, confirmUnsaved, mode]);
 
 	function refreshView(): void {
 		setSnapshot(adapter.load());
@@ -131,6 +137,7 @@ export function ManagedDocumentView({
 		}
 
 		setDirty(false);
+		setConfirming(false);
 		refreshView();
 		toast.success(adapter.saveSuccessMessage);
 		if (result.warning) {
@@ -143,6 +150,15 @@ export function ManagedDocumentView({
 	}
 
 	function cancelEdit(): void {
+		if (confirmUnsaved && dirty) {
+			setConfirming(true);
+			return;
+		}
+		discardEdit();
+	}
+
+	function discardEdit(): void {
+		setConfirming(false);
 		if (dirty) {
 			toast.info('已放弃未保存的编辑');
 		}
@@ -169,7 +185,7 @@ export function ManagedDocumentView({
 	}
 
 	useKeyboard(keyEvent => {
-		if (!active) {
+		if (!active || confirming) {
 			return;
 		}
 
@@ -253,27 +269,39 @@ export function ManagedDocumentView({
 
 	const showRecommendation = panel === 'split' && recommendationAvailable;
 	return (
-		<DocumentFormView
-			title={adapter.title}
-			subtitle={adapter.subtitle}
-			editorTitle={adapter.editorTitle}
-			editInitial={editInitial}
-			editorActive={active && (panel === 'editor' || focus === 'editor')}
-			editorIsJson={adapter.editorIsJson}
-			editorFiletype={adapter.editorFiletype}
-			syntaxStyle={syntaxStyle}
-			textareaFocused={focus === 'editor'}
-			showRecommendation={showRecommendation}
-			recommendationFocused={recommendationAvailable && focus === 'recommend'}
-			recommendationTitle={adapter.recommendationTitle ?? ''}
-			recommendationContent={adapter.recommendationContent ?? ''}
-			recommendationFiletype={adapter.recommendationFiletype ?? 'text'}
-			editorRef={editorRef}
-			recommendationScrollRef={recommendationScrollRef}
-			onContentChange={() => setDirty(true)}
-			onCycleFocus={cycleFocus}
-			onSave={handleSave}
-			onCancel={cancelEdit}
-		/>
+		<>
+			<DocumentFormView
+				title={adapter.title}
+				subtitle={adapter.subtitle}
+				editorTitle={adapter.editorTitle}
+				editInitial={editInitial}
+				editorActive={active && !confirming && (panel === 'editor' || focus === 'editor')}
+				editorIsJson={adapter.editorIsJson}
+				editorFiletype={adapter.editorFiletype}
+				syntaxStyle={syntaxStyle}
+				textareaFocused={focus === 'editor'}
+				showRecommendation={showRecommendation}
+				recommendationFocused={recommendationAvailable && focus === 'recommend'}
+				recommendationTitle={adapter.recommendationTitle ?? ''}
+				recommendationContent={adapter.recommendationContent ?? ''}
+				recommendationFiletype={adapter.recommendationFiletype ?? 'text'}
+				editorRef={editorRef}
+				recommendationScrollRef={recommendationScrollRef}
+				onContentChange={() => setDirty(true)}
+				onCycleFocus={cycleFocus}
+				onSave={handleSave}
+				onCancel={cancelEdit}
+			/>
+			{confirming ? (
+				<UnsavedChangesModal
+					onSave={() => {
+						const result = handleSave(editorRef.current?.getText() ?? '');
+						if (!result.ok) toast.error(result.error ?? '保存失败');
+					}}
+					onDiscard={discardEdit}
+					onCancel={() => setConfirming(false)}
+				/>
+			) : null}
+		</>
 	);
 }

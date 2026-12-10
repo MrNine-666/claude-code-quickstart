@@ -44,12 +44,13 @@ export function createConfigDocumentAdapter(target: ConfigTarget): ManagedDocume
 		previewFiletype: isCodex ? 'toml' : 'json',
 		recommendationFiletype: isCodex ? 'toml' : 'jsonc',
 		editorFiletype: isCodex ? 'text' : 'json',
-		editorIsJson: !isCodex,
-		saveSuccessMessage: isCodex
-			? `已保存到 ${configPath}`
-			: isPi
-				? `已保存到 ${configPath}（凭据/模型/MCP/Skills/Extensions 配置已原样保留）`
-				: `已保存到 ${configPath}（供应商配置已原样保留）`,
+		editorIsJson: !isCodex && target !== 'agy',
+		saveSuccessMessage:
+			isCodex || target === 'agy'
+				? `已保存到 ${configPath}`
+				: isPi
+					? `已保存到 ${configPath}（凭据/模型/MCP/Skills/Extensions 配置已原样保留）`
+					: `已保存到 ${configPath}（供应商配置已原样保留）`,
 		openSuccessMessage: `已在外部应用中打开 ${configPath}`,
 		load: () => loadConfigSnapshot(target),
 		createInitial: () => readCurrentConfigText(target) || (isCodex ? '' : '{}'),
@@ -72,7 +73,7 @@ export function createConfigDocumentAdapter(target: ConfigTarget): ManagedDocume
 						: `已补全 ${result.changed} 项缺失配置到编辑器（可撤销，保存后生效）`
 			};
 		},
-		openExternal: () => openConfigFile(target),
+		...(target === 'agy' ? {} : {openExternal: () => openConfigFile(target)}),
 		save: content => saveConfigText(content, target)
 	};
 }

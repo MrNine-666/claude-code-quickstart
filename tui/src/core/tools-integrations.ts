@@ -62,6 +62,7 @@ export function hasCodexCodeGraphIntegration(): boolean {
 }
 
 export function hasCodeGraphIntegration(context: AgentContext): boolean {
+	if (context === 'agy' || context === 'pi') return false;
 	return context === 'cx' ? hasCodexCodeGraphIntegration() : hasClaudeCodeGraphIntegration();
 }
 
@@ -237,6 +238,7 @@ export function removeClaudeCodeGraphSettings(): void {
 
 /** 单侧解除 CodeGraph 集成（直改配置 + 清理指令块，绝不触碰共享 CLI）。 */
 export function removeCodeGraphIntegration(context: AgentContext): void {
+	if (context === 'agy') throw new Error('Antigravity CLI 不支持 CodeGraph 接入');
 	if (context === 'pi') {
 		return;
 	}

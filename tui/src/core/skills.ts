@@ -14,6 +14,7 @@ export type SkillsCliAgent = 'claude-code' | 'codex' | 'pi';
 export type SkillsScope = 'global' | 'project';
 
 export function skillsAgentOf(agentContext: AgentContext): SkillsCliAgent {
+	if (agentContext === 'agy') throw new Error('Antigravity 共享 Skills 尚未接入');
 	switch (agentContext) {
 		case 'cc':
 			return 'claude-code';

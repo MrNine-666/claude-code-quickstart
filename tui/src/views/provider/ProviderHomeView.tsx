@@ -11,6 +11,7 @@ export type ProviderHomeViewProps = {
 	readonly active: boolean;
 	readonly isCodex: boolean;
 	readonly isPi: boolean;
+	readonly addEnabled?: boolean;
 	readonly migrationFailures: readonly {readonly key: string; readonly reason?: string}[];
 	readonly loadFailures: readonly {readonly key: string; readonly reason: string}[];
 	readonly currentKey?: string;
@@ -34,6 +35,7 @@ export function ProviderHomeView({
 	active,
 	isCodex,
 	isPi,
+	addEnabled = true,
 	migrationFailures,
 	loadFailures,
 	currentKey,
@@ -82,14 +84,18 @@ export function ProviderHomeView({
 			{rows.length === 0 ? (
 				<ListEmptyState
 					message="暂无供应商配置"
-					hint={{
-						label: isPi
-							? '添加第一个自定义供应商；订阅供应商请在 Pi 中使用 /login'
-							: isCodex
-								? '添加第一个供应商（可在表单内选择类型；官方账号请运行 codex login）'
-								: '添加第一个供应商（可在表单内选择类型，含自定义）',
-						enabled: true
-					}}
+					hint={
+						addEnabled
+							? {
+									label: isPi
+										? '添加第一个自定义供应商；订阅供应商请在 Pi 中使用 /login'
+										: isCodex
+											? '添加第一个供应商（可在表单内选择类型；官方账号请运行 codex login）'
+											: '添加第一个供应商（可在表单内选择类型，含自定义）',
+									enabled: true
+								}
+							: undefined
+					}
 				/>
 			) : (
 				<ScrollList items={items} cursor={selectedIndex} active={active && !confirmingDelete} />

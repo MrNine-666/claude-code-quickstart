@@ -25,7 +25,9 @@ import {validateProviderForm} from '../../core/provider-form.js';
 import {validateCodexProviderForm, type CodexProviderFormModel, type CodexProviderFormValues} from '../../core/codex-provider-form.js';
 import type {ProviderDisplayData} from '../../core/provider.js';
 import type {AgentContext} from '../../state/manage-state.js';
+import type {AgyEnvironmentStore} from '../../core/agy-environment.js';
 import {ProviderFormView} from './ProviderFormView.js';
+import {AgyProviderFormView} from './AgyProviderFormView.js';
 import {ProviderHomeView} from './ProviderHomeView.js';
 import {claudeProviderFormAdapter} from './provider-form-adapter.js';
 import {createProviderViewAdapter} from './provider-view-adapter.js';
@@ -40,7 +42,8 @@ type ProviderScreen =
  * 只读供应商提示：Codex official 与 Pi auth.json 数据源（/login 创建）均由各自 CLI 原生管理，
  * ccq 只能编辑/删除 models.json 中定义的 Provider。
  */
-export function providerReadOnlyMessage(kind: 'claude' | 'codex' | 'pi', action: 'edit' | 'delete'): string {
+export function providerReadOnlyMessage(kind: 'claude' | 'codex' | 'pi' | 'agy', action: 'edit' | 'delete'): string {
+	if (kind === 'agy') return '官方账号由 agy 原生管理，请在 agy 中登录或退出。';
 	if (kind !== 'pi') {
 		const command = kind === 'claude' ? 'claude auth' : 'codex';
 		return `官方账号由原生 CLI 管理，不可编辑或删除；请运行 ${command} login 或 ${command} logout。`;
@@ -52,14 +55,15 @@ export function providerReadOnlyMessage(kind: 'claude' | 'codex' | 'pi', action:
 
 export type ProviderViewProps = {
 	readonly agentContext: AgentContext;
+	readonly agyEnvironment?: AgyEnvironmentStore;
 	readonly active: boolean;
 	readonly onSubModeChange?: (subMode: string) => void;
 	readonly onExitToNav: () => void;
 	readonly onExitToHeader?: () => void;
 };
 
-export function ProviderView({agentContext, active, onSubModeChange, onExitToNav, onExitToHeader}: ProviderViewProps) {
-	const adapter = useMemo(() => createProviderViewAdapter(agentContext), [agentContext]);
+export function ProviderView({agentContext, agyEnvironment, active, onSubModeChange, onExitToNav, onExitToHeader}: ProviderViewProps) {
+	const adapter = useMemo(() => createProviderViewAdapter(agentContext, agyEnvironment), [agentContext, agyEnvironment]);
 	const [display, setDisplay] = useState<ProviderDisplayData>(() => adapter.loadDisplay());
 	const [selected, setSelected] = useState(0);
 	const [refreshVersion, setRefreshVersion] = useState(0);
@@ -105,7 +109,7 @@ export function ProviderView({agentContext, active, onSubModeChange, onExitToNav
 		const subMode =
 			screen.kind === 'list' && profiles.length === 0 ? 'empty' : screen.kind === 'list' && adapter.isPi ? 'list-pi' : screen.kind;
 		onSubModeChange?.(subMode);
-	}, [active, adapter.isPi, onSubModeChange, profiles.length, screen.kind]);
+	}, [active, adapter.isPi, adapter.kind, currentIsOfficial, onSubModeChange, profiles.length, screen.kind]);
 
 	useEffect(() => {
 		if (!active || screen.kind !== 'edit' || !currentEditBlocked) return;
@@ -129,6 +133,20 @@ export function ProviderView({agentContext, active, onSubModeChange, onExitToNav
 			toast.success(message);
 		}
 		setScreen({kind: 'list'});
+	}
+
+	if (adapter.kind === 'agy' && (screen.kind === 'edit' || screen.kind === 'add')) {
+		return screen.kind === 'add' || !currentEditBlocked ? (
+			<AgyProviderFormView
+				key={screen.kind === 'edit' ? screen.key : 'add'}
+				profileKey={screen.kind === 'edit' ? screen.key : undefined}
+				environment={agyEnvironment}
+				active={active}
+				onSubModeChange={onSubModeChange}
+				onCancel={() => setScreen({kind: 'list'})}
+				onSaved={handleSaved}
+			/>
+		) : null;
 	}
 
 	if (screen.kind === 'add') {
@@ -291,7 +309,9 @@ export function ProviderView({agentContext, active, onSubModeChange, onExitToNav
 					if (switchController.current === controller) switchController.current = null;
 				}
 			}}
-			onAdd={() => setScreen({kind: 'add'})}
+			onAdd={() => {
+				setScreen({kind: 'add'});
+			}}
 			onEdit={() => {
 				if (currentEditBlocked) {
 					toast.info(providerReadOnlyMessage(adapter.kind, 'edit'));

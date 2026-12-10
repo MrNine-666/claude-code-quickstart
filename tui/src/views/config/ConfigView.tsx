@@ -15,5 +15,12 @@ export type ConfigViewProps = {
 
 export function ConfigView(props: ConfigViewProps) {
 	const adapter = useMemo(() => createConfigDocumentAdapter(props.agentContext), [props.agentContext]);
-	return <ManagedDocumentView {...props} adapter={adapter} editingEnabled={false} />;
+	return (
+		<ManagedDocumentView
+			{...props}
+			adapter={adapter}
+			editingEnabled={props.agentContext === 'agy'}
+			confirmUnsaved={props.agentContext === 'agy'}
+		/>
+	);
 }

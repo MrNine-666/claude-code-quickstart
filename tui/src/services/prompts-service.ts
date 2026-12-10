@@ -12,11 +12,13 @@ import {existsSync, readFileSync} from 'node:fs';
 export type PromptsTarget = AgentContext;
 
 function targetPath(target: PromptsTarget): string {
+	if (target === 'agy') throw new Error('Antigravity 共享全局规则尚未接入');
 	return target === 'cx' ? codexAgentsPath() : target === 'pi' ? piAgentsPath() : claudeMdPath();
 }
 
 /** 读取当前已安装的全局规则（不存在返回 null）。 */
 export function readCurrentRules(target: PromptsTarget = 'cc'): string | null {
+	if (target === 'agy') throw new Error('Antigravity 共享全局规则尚未接入');
 	if (target === 'cc') {
 		return readInstalledClaudeMd();
 	}

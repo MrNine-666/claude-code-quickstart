@@ -92,6 +92,8 @@ export type ProviderFormProps<TInput, TValues, TModel extends ProviderFormModelB
 	readonly model: TModel;
 	readonly active: boolean;
 	readonly onCancel: () => void;
+	/** Optional owner-level dirty protection, including invalid raw drafts. */
+	readonly onDraftCancel?: (text: string, values: TValues) => void;
 	readonly onSaved: (message: string, warning?: string) => void;
 	readonly onSubModeChange?: (subMode: string) => void;
 	readonly buildForm: (input: TInput) => TModel;
@@ -187,7 +189,8 @@ function initialModelDiscoveryState(value: unknown): ModelDiscoveryState {
 export function ProviderFormView<TInput, TValues, TModel extends ProviderFormModelBase<TValues> = ProviderFormModelBase<TValues>>({
 	model,
 	active,
-	onCancel,
+	onCancel: onCancelProp,
+	onDraftCancel,
 	onSaved,
 	onSubModeChange,
 	buildForm,
@@ -238,6 +241,7 @@ export function ProviderFormView<TInput, TValues, TModel extends ProviderFormMod
 	const [pendingPreset, setPendingPreset] = useState<string | null>(null);
 	const [singleModelFocus, setSingleModelFocus] = useState<string | null>(null);
 	const [singleModelCursor, setSingleModelCursor] = useState(0);
+	const onCancel = (): void => (onDraftCancel ? onDraftCancel(textareaRef.current?.plainText ?? text, baseValues) : onCancelProp());
 	const hasTextEditor = formAdapter.showTextEditor !== false;
 	const filteredCandidates = filterModelCandidates(discovery.candidates, discovery.manualValue);
 	const selectedModel = discovery.candidates[discovery.cursor];

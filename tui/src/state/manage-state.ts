@@ -3,7 +3,7 @@ export type FocusMode = 'nav' | 'header' | 'view' | 'form' | 'modal';
 export type ManageModuleId = 'provider' | 'mcp' | 'skills' | 'prompts' | 'config' | 'tools' | 'extensions' | 'system-settings' | 'update';
 
 // 当前 Agent 上下文：内部键用短名，界面 Header 只展示全称（AGENT_CONTEXT_LABELS）。
-export type AgentContext = 'cc' | 'cx' | 'pi';
+export type AgentContext = 'cc' | 'cx' | 'pi' | 'agy';
 
 export type ManageKeyName = 'up' | 'down' | 'left' | 'right' | 'tab' | 'shift-tab' | 'enter' | 'escape' | 'q' | 'other';
 
@@ -53,11 +53,12 @@ const maxMenuIndex = navCount - 1;
 export const AGENT_CONTEXT_LABELS: Readonly<Record<AgentContext, string>> = {
 	cc: 'Claude Code',
 	cx: 'Codex',
-	pi: 'Pi'
+	pi: 'Pi',
+	agy: 'Antigravity CLI'
 };
 
 // Header 切换顺序（左→右），toggle 在其间循环。
-export const AGENT_CONTEXT_ORDER: readonly AgentContext[] = ['cc', 'cx', 'pi'];
+export const AGENT_CONTEXT_ORDER: readonly AgentContext[] = ['cc', 'cx', 'pi', 'agy'];
 
 /** 切换到上一个 Agent 上下文（cc ↔ cx ↔ pi 循环）。 */
 export function previousAgentContext(current: AgentContext): AgentContext {

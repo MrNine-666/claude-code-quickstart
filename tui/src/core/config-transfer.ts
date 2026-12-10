@@ -75,7 +75,7 @@ export type SectionMergeReport = {
 // Category registry（Phase 1 只提供稳定 identity 与执行顺序，不含领域逻辑）
 // ---------------------------------------------------------------------------
 
-export const TRANSFER_TOOLS = ['ccq', 'cc', 'cx', 'pi'] as const;
+export const TRANSFER_TOOLS = ['ccq', 'cc', 'cx', 'pi', 'agy'] as const;
 export type TransferTool = (typeof TRANSFER_TOOLS)[number];
 
 export type TransferCategoryPhase = 'ccq-library' | 'providers' | 'settings' | 'rules' | 'mcp' | 'skills' | 'extensions';
@@ -98,9 +98,11 @@ export const TRANSFER_CATEGORY_REGISTRY: readonly TransferCategoryDefinition[] =
 	{tool: 'cc', category: 'providers', label: '供应商', phase: 'providers'},
 	{tool: 'cx', category: 'providers', label: '供应商', phase: 'providers'},
 	{tool: 'pi', category: 'providers', label: '供应商与模型', phase: 'providers'},
+	{tool: 'agy', category: 'providers', label: '供应商与模型（CLI 专有）', phase: 'providers'},
 	{tool: 'cc', category: 'settings', label: '通用设置', phase: 'settings'},
 	{tool: 'cx', category: 'settings', label: '通用设置', phase: 'settings'},
 	{tool: 'pi', category: 'settings', label: '通用设置', phase: 'settings'},
+	{tool: 'agy', category: 'settings', label: '通用设置（CLI 专有）', phase: 'settings'},
 	{tool: 'cc', category: 'rules', label: '全局规则', phase: 'rules'},
 	{tool: 'cx', category: 'rules', label: '全局规则', phase: 'rules'},
 	{tool: 'pi', category: 'rules', label: '全局规则', phase: 'rules'},

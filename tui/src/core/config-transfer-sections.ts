@@ -108,7 +108,14 @@ export function mergeTransferDocuments(local: unknown, incoming: unknown): unkno
 
 	const merged: JsonObject = {...local};
 	for (const [key, value] of Object.entries(incoming)) {
-		merged[key] = isRecord(merged[key]) && isRecord(value) ? mergeTransferDocuments(merged[key], value) : value;
+		const previous = Object.hasOwn(merged, key) ? merged[key] : undefined;
+		// Native identity maps may legitimately contain __proto__; treat it as data, never a prototype setter.
+		Object.defineProperty(merged, key, {
+			value: isRecord(previous) && isRecord(value) ? mergeTransferDocuments(previous, value) : value,
+			enumerable: true,
+			writable: true,
+			configurable: true
+		});
 	}
 
 	return merged;

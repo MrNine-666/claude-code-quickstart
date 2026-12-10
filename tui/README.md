@@ -34,6 +34,27 @@ bun scripts/build.ts --target=windows-x64
 默认多目标构建仍受宿主与 Bun 目标支持限制；不能把部分本地产物当作完整 Release。
 构建只清理所选目标的 raw/gzip，保留人工生成的五个安装脚本。
 
+## Antigravity CLI Settings
+
+第四上下文 `agy` 复用八菜单；本阶段只接入供应商与通用设置以及对应迁移，不代表五模块完整适配已交付。原生文件为 `~/.gemini/antigravity-cli/settings.json`。
+
+- `core/agy-settings.ts` 拥有严格读取、路径链接拒绝、原生 schema 校验、分权投影与原子写入；`modelProvider` / `model` / `customModelsConfig` 只归供应商，其余明确受管通用键归配置页。`gcp`、信任记录、废弃字段和未知字段保留在本机，不进入编辑或迁移。
+- 供应商复用 `ProviderView` / `ProviderHomeView` 与 A/E/D/Enter 交互；`core/agy-provider.ts` 管理 `~/.ccq/agy/providers/<key>.json` 多份配置。没有授权证据时不显示官方账号或固定 Gemini 占位项，原生登录/退出仍交给 agy；当前官方文档没有非交互授权状态查询命令。
+- `AgyProviderFormView` 复用共享表单编辑文件名、Gemini 兼容 Base URL、遮罩 Key、模型 label 与自定义模型 JSON。模型 JSON 不包含 Key；所有结构化字段与无效 JSON 草稿均受保存/放弃/取消保护。编辑活跃项自动同步，非活跃项保存不激活。
+- `core/agy-environment.ts` 在激活时写 Windows User 环境或 macOS/Linux 的受管 shell 环境，并清除 `AGY_ADC_AUTH`，保留无关环境变量。持久值及受管脚本位于 `~/.ccq/agy/environment.*`；需新启动终端，不能改变已有终端或 agy 进程。Key 为明文，本机文件使用 `SECRET_FILE_MODE`；Windows Key 只经 PowerShell stdin 传递，脚本参数与诊断不携带值。原生设置或环境失败时执行恢复，恢复未确认必须显式报告。
+- active 必须由原生 Provider 投影与持久环境唯一完整匹配得出；不使用最近选择记录，不代表 Key 有效或模型可访问。模型使用原生 label，自定义 identity、label 与 `modelName` URI 不混用。
+- `core/config-transfer-agy.ts` 接入既有 registry、预览、merge/skip 与分类事务。供应商分类同时迁移 profile（Key 受凭据选项控制），不导入/激活系统环境；原生文档仅按当前分类投影恢复，profile 目录同分类快照/恢复，不复制 `gcp` 到临时目录，后续失败保留前序成功。
+- `contracts/agy-settings-schema.json` 为官方滚动 schema 的本地快照，随 runtime 内嵌；来源 `https://antigravity.google/schemas/v1/settings.json`。它是静态校验证据，不是原生加载或统一最低版本承诺。
+- agy 全局规则和扩展页明确不可用；MCP/工具接入目标标明未接入/不支持，Skills 不新增安装目标。既有非交互 Provider CLI 保持原范围。
+
+Focused 验证（临时 HOME、真实文件和真实 OpenTUI 控件；App probe 仅替换外部进程/网络接口，不接触原生授权）：
+
+```sh
+bun test tests/core/agy-provider.test.ts tests/core/agy-settings.test.ts tests/core/agy-transfer.test.ts tests/components/agy-settings.test.tsx tests/components/agy-app.test.ts
+```
+
+真实 agy 加载、认证及 macOS/Linux 原生运行尚未验证；不可将上述自动化当作原生验收。
+
 ## Verification
 
 ```bash
@@ -60,7 +81,7 @@ tui/
 ├── src/              # TypeScript 源码（入口 index.tsx + app.tsx + core/services/state/views/components）
 ├── contracts/        # TUI 链契约（内嵌进可执行文件）：providers / mcp-servers / claude-config / templates
 ├── scripts/          # 构建（build.ts）与验证脚本（verify-*.mjs）
-└── tests/            # 最小 gzip 确定性与资产映射测试
+└── tests/            # 最小 build 测试与按需运行的业务 focused 测试
 ```
 
 构建产物位于仓库根 `dist/`（即从本目录看 `../dist/`），不是 `tui/dist/`。

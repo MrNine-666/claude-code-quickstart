@@ -168,7 +168,8 @@ const TOOL_LABELS: Readonly<Record<TransferTool, string>> = {
 	ccq: '公共模块',
 	cc: 'Claude Code',
 	cx: 'Codex',
-	pi: 'Pi'
+	pi: 'Pi',
+	agy: 'Antigravity CLI'
 };
 
 const BUSY_LOG: Readonly<Record<SystemSettingsOperation, string>> = {

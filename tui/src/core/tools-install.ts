@@ -637,8 +637,8 @@ export async function installTool(
 
 	const exec = deps.exec ?? execCommand;
 	try {
-		if (context === 'pi' && (id === 'CcgWorkflow' || id === 'CodeGraph')) {
-			return {id, success: false, error: `${definition.name} 不支持 Pi Agent 接入`};
+		if ((context === 'pi' || context === 'agy') && (id === 'CcgWorkflow' || id === 'CodeGraph')) {
+			return {id, success: false, error: `${definition.name} 不支持 ${context === 'agy' ? 'Antigravity CLI' : 'Pi'} Agent 接入`};
 		}
 
 		let installedVersion: string | undefined;

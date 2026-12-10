@@ -1,6 +1,6 @@
 # Claude Code Quickstart (CCQ)
 
-Windows / macOS / Linux 上的 CLI Agent 环境安装器 + 管理控制台，支持 Claude Code、Codex、Pi。
+Windows / macOS / Linux 上的 CLI Agent 环境安装器 + 管理控制台，支持 Claude Code、Codex、Pi，并提供 Antigravity CLI 的供应商与通用设置管理。
 
 一条命令装好 Node.js、Git 和 `ccq`，之后在 `ccq` 里统一管理三个 Agent 的工具、供应商、MCP、Skills 和扩展，预览配置与全局规则，并按分类备份和迁移配置。
 
@@ -19,7 +19,7 @@ Windows / macOS / Linux 上的 CLI Agent 环境安装器 + 管理控制台，支
 ## 它能做什么
 
 - **装环境一条命令**：Windows 走 PowerShell，macOS 走 Homebrew / zsh，Linux 走发行版包管理器 / Bash，自动装好 Node.js 和 Git；已经装好的自动跳过，重复执行也不会出错
-- **三个 Agent 一个界面**：顶部 Header 切换 Claude Code / Codex / Pi，三套配置互不影响
+- **四个设置上下文**：顶部 Header 切换 Claude Code / Codex / Pi / Antigravity CLI；Antigravity 当前仅接入供应商与通用设置及这两类迁移，共享规则、MCP、Skills 尚未接入
 - **换供应商不碰其它配置**：每个供应商单独一份，切换或设默认只改供应商相关的东西，语言、权限等设置原样保留
 - **模型信息自动填**：从上游拉出模型列表，再自动补上上下文窗口、输出上限、价格、思考等级
 - **中转不认 Pi 就伪装**：内置 Claude Code / Codex CLI / Gemini CLI 请求头预设，选一下就能以对应客户端身份请求
@@ -137,9 +137,11 @@ bash ./install.sh
 - **配置 Pi 的请求头**：有些中转会认客户端身份，在「请求头」上方左右键选 Claude Code / Codex CLI / Gemini CLI，按 `Enter` 应用即可
 - Kimi 两个模板同一端点、同一 Key，只差上下文档位：1M 版需 Allegretto 及以上套餐，256K 版 Moderato 及以上即可，token 消耗约为 1M 版一半
 
+Antigravity CLI 复用同一供应商列表，支持新增、编辑、删除多份 Gemini 兼容供应商配置。`Enter` 激活时写入原生模型设置与持久用户环境（`GEMINI_API_KEY` / 可选 `GOOGLE_GEMINI_BASE_URL`，清除 ADC 开关）；需重新启动终端后运行 agy，已有进程不变。官方账号由 agy 原生登录/退出，未确认授权时隐藏，不再显示固定账号或 Gemini 占位项。配置文件包含明文 Key，请妥善保管；不读取原生登录凭据或代办登录。
+
 ![供应商管理](./assets/screenshots/tui-providers.png)
 
-**3）配置文件**：只读预览三个 Agent 的普通配置，按 `O` 使用系统默认应用打开文件编辑。供应商、MCP 等设置在对应页面管理。
+**3）配置文件**：只读预览 Claude Code / Codex / Pi 的普通配置，按 `O` 使用系统默认应用打开文件编辑。Antigravity CLI 可按 `A` 新建或 `E` 编辑通用设置投影、`Ctrl+S` 保存；离开前可保存、放弃或取消。供应商、MCP 等设置在对应页面管理。
 
 ![配置文件管理](./assets/screenshots/tui-config.png)
 
@@ -167,6 +169,8 @@ Pi MCP 需要 **Pi >=1.0.0**。修改后在 Pi 中运行 `/reload` 或重开会�
 - **导入**：`Ctrl+I` 选择备份文件，再按分类选择合并 / 覆盖 / 跳过；默认合并，保留备份中未出现的本机内容。覆盖目前仅支持全局规则与 CCQ 自动更新偏好，执行前需要再次确认；其它分类只支持合并 / 跳过
 - **自动更新**：默认关闭；开启后启动时静默下载新版，正常退出时应用已验证的更新
 - **保存设置**：`Ctrl+S` 保存自动更新、加密选项与备份密码；密码字段聚焦时 `Ctrl+K` 清空草稿，再按 `Ctrl+S` 才会持久清除
+
+Antigravity 的「供应商与模型」「通用设置」两类均为 CLI 专有设置；整个 `gcp`、本机信任记录与未知字段只在本机保留，不进入编辑或备份。损坏文件与含链接/junction 的设置路径拒绝写入。配置写入成功不表示 agy 已加载或认证成功；非交互 Provider 命令的 `--tool` 范围不变。
 
 **备份安全**：导出默认包含所选分类的 API Key 等文件型凭据，未开启加密时备份为明文，请勿公开分享。开启加密并设置密码后，备份使用 AES-256-GCM 加密。本机保存的备份密码仍以明文存放在 `~/.ccq/system-settings.json`；能读取该文件的人或程序，可能用它解密备份。OAuth 登录态、设备标识、本机备份密码与加密偏好不迁移；新电脑的 OAuth 登录仍需重新完成。
 

@@ -48,6 +48,14 @@ export const headerBindings: Binding[] = commandBindings({
 // ------------------------------------------------------------
 // 视图通用 commands（所有视图共享）
 // ------------------------------------------------------------
+export const UNSAVED_COMMANDS = {UP: 'unsaved:up', DOWN: 'unsaved:down', CONFIRM: 'unsaved:confirm', CANCEL: 'unsaved:cancel'} as const;
+export const unsavedBindings: Binding[] = commandBindings({
+	[UNSAVED_COMMANDS.UP]: 'up',
+	[UNSAVED_COMMANDS.DOWN]: 'down',
+	[UNSAVED_COMMANDS.CONFIRM]: 'enter',
+	[UNSAVED_COMMANDS.CANCEL]: 'escape'
+});
+
 export const VIEW_COMMON_COMMANDS = {
 	EXIT_TO_NAV: 'view:exit-to-nav',
 	EXIT_TO_NAV_LEFT: 'view:exit-to-nav-left'
@@ -227,6 +235,10 @@ export const CONFIG_COMMANDS = {
 } as const;
 
 export const configBindings: Binding[] = commandBindings({
+	[CONFIG_COMMANDS.ADD]: 'a',
+	[CONFIG_COMMANDS.EDIT_ENTRY]: 'e',
+	[CONFIG_COMMANDS.EDITOR_SAVE]: editingShortcutKey('s'),
+	[CONFIG_COMMANDS.EDITOR_CANCEL]: 'escape',
 	[CONFIG_COMMANDS.OPEN_FILE]: 'o',
 	[CONFIG_COMMANDS.PREVIEW_UP]: 'up',
 	[CONFIG_COMMANDS.PREVIEW_DOWN]: 'down'

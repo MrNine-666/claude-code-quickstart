@@ -21,6 +21,7 @@ import {
 } from '../core/pi-config.js';
 import {openExternalFile, type OpenExternalFileResult} from '../core/open-file.js';
 import {existsSync} from 'node:fs';
+import {agySettingsPath, projectAgySettings, readAgySettingsDocument, writeAgySettingsProjection} from '../core/agy-settings.js';
 import {atomicWrite} from '../core/fs-utils.js';
 import {parseEditableJson} from '../core/editable-json.js';
 import {codexConfigPath, piSettingsPath} from '../core/paths.js';
@@ -34,6 +35,14 @@ export type ConfigTarget = AgentContext;
 
 /** 读取当前配置，返回供 view/edit 展示的文本。 */
 export function readCurrentConfigText(target: ConfigTarget = 'cc'): string {
+	if (target === 'agy') {
+		const read = readAgySettingsDocument();
+		return read.ok
+			? read.data.status === 'missing'
+				? ''
+				: JSON.stringify(projectAgySettings(read.data.document, 'settings'), null, 2)
+			: read.error;
+	}
 	if (target === 'cx') {
 		return readCodexConfigText() ?? '';
 	}
@@ -56,6 +65,7 @@ export function readCurrentSettingsTextStripped(): string {
 
 /** 组装带注释的推荐配置文本。 */
 export function loadRecommendationAnnotated(target: ConfigTarget = 'cc'): string | null {
+	if (target === 'agy') return null;
 	return target === 'cx'
 		? assembleCodexRecommendationAnnotated()
 		: target === 'pi'
@@ -68,6 +78,7 @@ export function fillMissingIntoText(
 	jsonText: string,
 	target: ConfigTarget = 'cc'
 ): {readonly ok: true; readonly text: string; readonly changed: number} | {readonly ok: false; readonly error: string} {
+	if (target === 'agy') return {ok: false, error: '暂无推荐配置'};
 	return target === 'cx'
 		? applyCodexFillMissingToText(jsonText)
 		: target === 'pi'
@@ -77,11 +88,13 @@ export function fillMissingIntoText(
 
 /** 获取配置目标路径（供视图展示）。 */
 export function getConfigPath(target: ConfigTarget = 'cc'): string {
+	if (target === 'agy') return agySettingsPath();
 	return target === 'cx' ? codexConfigPath() : target === 'pi' ? piSettingsPath() : settingsFilePath();
 }
 
 /** 通过系统默认关联应用打开配置文件。 */
 export function openConfigFile(target: ConfigTarget = 'cc'): Promise<OpenExternalFileResult> {
+	if (target === 'agy') return Promise.resolve({ok: false, error: '请使用内嵌编辑器'});
 	return openExternalFile(getConfigPath(target));
 }
 
@@ -97,6 +110,7 @@ export function getSettingsPath(): string {
 
 /** 保存配置文本。 */
 export function saveConfigText(content: string, target: ConfigTarget = 'cc'): {ok: boolean; error?: string; warning?: string} {
+	if (target === 'agy') return writeAgySettingsProjection('settings', content);
 	if (target === 'cx') {
 		return saveCodexConfigToml(content);
 	}
