@@ -1,7 +1,7 @@
-import {lstatSync, readdirSync, readFileSync, unlinkSync} from 'node:fs';
+import {lstatSync, readdirSync, readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {isAgySafePath, type AgyResult} from './agy-settings.js';
-import {atomicWrite} from './fs-utils.js';
+import {createFileIfMissing} from './fs-utils.js';
 import {resolveHome} from './paths.js';
 
 // Antigravity App/CLI 共用的全局规则：四个固定 standalone 与 config/rules 直接子 .md。
@@ -12,6 +12,7 @@ const MODULE_DIR = 'config/rules';
 // 前缀大小写敏感：Windows 上 CONFIG/rules 与 config/rules 是同一目录，不能成为两个 identity。
 const MODULE_RULE = /^config\/rules\/[^/\\:*?"<>|]+\.[mM][dD]$/;
 const TRIGGERS = ['always_on', 'model_decision', 'glob', 'manual'];
+const MODULE_TEMPLATE = '---\ntrigger: always_on\n---\n\n';
 const UNSAFE = '规则路径是链接或非普通文件，已拒绝操作';
 
 export type AgyRuleFile = {
@@ -94,7 +95,7 @@ function checked(id: string): AgyResult<string> {
 	return isAgySafePath(path) ? {ok: true, data: path} : {ok: false, error: UNSAFE};
 }
 
-/** 读取规则；缺失返回空字符串，仅在保存时创建。 */
+/** 读取规则；缺失返回空字符串。 */
 export function readAgyRule(id: string): AgyResult<string> {
 	const path = checked(id);
 	if (!path.ok) return path;
@@ -105,38 +106,22 @@ export function readAgyRule(id: string): AgyResult<string> {
 	}
 }
 
-/** 新模块规则 identity；不写盘，已存在时拒绝以免覆盖。 */
-export function createAgyModuleRuleId(name: string): AgyResult<string> {
+/** 新模块规则的 identity；只校验文件名，已存在时拒绝以免误开旧文件。 */
+export function agyModuleRuleId(name: string): AgyResult<string> {
 	const base = name.trim().replace(/\.md$/i, '');
 	if (!/^[\p{L}\p{N}][\p{L}\p{N}._-]*$/u.test(base) || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(base))
 		return {ok: false, error: '规则文件名只能包含字母、数字、点、下划线与连字符'};
 	const id = `${MODULE_DIR}/${base}.md`;
-	const file = inspect(id);
-	return file.state === 'missing' ? {ok: true, data: id} : {ok: false, error: '规则文件已存在'};
+	return inspect(id).state === 'missing' ? {ok: true, data: id} : {ok: false, error: '规则文件已存在'};
 }
 
-export function saveAgyRule(id: string, content: string): AgyResult<void> {
-	const path = checked(id);
-	if (!path.ok) return path;
-	const issue = id.startsWith(`${MODULE_DIR}/`) ? agyModuleRuleIssue(content) : null;
-	if (issue) return {ok: false, error: issue};
-	try {
-		atomicWrite(path.data, content);
-		return {ok: true, data: undefined};
-	} catch {
-		return {ok: false, error: '规则文件写入失败，请检查目录权限'};
-	}
-}
-
-/** 删除单个受管普通文件；不删目录、不跟随链接。 */
-export function deleteAgyRule(id: string): AgyResult<void> {
+/** 新增：受管规则缺失时创建（模块规则带原生 trigger 模板），已存在不覆盖；之后由外部应用编辑。 */
+export function createAgyRule(id: string): {readonly ok: true; readonly created: boolean} | {readonly ok: false; readonly error: string} {
 	const path = checked(id);
 	if (!path.ok) return path;
 	try {
-		if (!lstatSync(path.data).isFile()) return {ok: false, error: UNSAFE};
-		unlinkSync(path.data);
-		return {ok: true, data: undefined};
+		return {ok: true, created: createFileIfMissing(path.data, id.startsWith(`${MODULE_DIR}/`) ? MODULE_TEMPLATE : '')};
 	} catch {
-		return {ok: false, error: '规则文件不存在或无法删除'};
+		return {ok: false, error: '规则文件创建失败，请检查目录权限'};
 	}
 }

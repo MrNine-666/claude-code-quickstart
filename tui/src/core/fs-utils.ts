@@ -28,6 +28,18 @@ export type AtomicWriteOptions = {
 	readonly mode?: number;
 };
 
+/** 仅在文件缺失时独占创建（不跟随、不覆盖已有路径）；返回是否新建。 */
+export function createFileIfMissing(filePath: string, content: string): boolean {
+	mkdirSync(dirname(filePath), {recursive: true});
+	try {
+		writeFileSync(filePath, content, {encoding: 'utf8', flag: 'wx'});
+		return true;
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false;
+		throw error;
+	}
+}
+
 export type JsonFileReadResult<T> =
 	| {readonly status: 'missing'}
 	| {readonly status: 'valid'; readonly value: T}

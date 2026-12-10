@@ -149,30 +149,27 @@ test('真实控件的无效草稿与损坏文件错误反馈脱敏，失败不�
 	}
 });
 
-test('真实配置控件允许 agy 编辑，离开前支持保存与取消', async () => {
+test('真实配置控件：agy 与其他三侧一致只预览受管投影，a/e 不进入编辑', async () => {
 	const home = createTempHome('ccq-agy-config-ui-');
+	const path = join(home.path, '.gemini/antigravity-cli/settings.json');
+	mkdirSync(dirname(path), {recursive: true});
+	writeFileSync(path, '{"showTips":false,"model":"Provider-owned","gcp":{"project":"LOGIN-ONLY"}}');
+	const before = readFileSync(path, 'utf8');
 	const {ConfigView} = await import('../../src/views/config/ConfigView.js');
-	const {readCurrentConfigText} = await import('../../src/services/config-service.js');
 	const setup = await testRender(<ConfigView agentContext="agy" active onExitToNav={() => {}} />, {width: 100, height: 35});
 	try {
 		await settle(setup);
-		await act(async () => setup.mockInput.pressKey('a'));
-		await settle(setup);
-		await act(async () => {
-			setup.mockInput.pressKey('HOME');
-			setup.mockInput.pressKey('DELETE');
-			setup.mockInput.pressKey('DELETE');
-		});
-		await act(async () => setup.mockInput.typeText('{"showTips":false}'));
-		await settle(setup);
-		await pressEscape(setup);
-		expect(setup.captureCharFrame()).toContain('未保存');
-		await pressEscape(setup);
 		expect(setup.captureCharFrame()).toContain('showTips');
-		await pressEscape(setup);
-		await act(async () => setup.mockInput.pressEnter());
+		expect(setup.captureCharFrame()).not.toContain('Provider-owned');
+		expect(setup.captureCharFrame()).not.toContain('LOGIN-ONLY');
+		for (const name of ['a', 'e']) {
+			await act(async () => setup.mockInput.pressKey(name));
+			await settle(setup);
+			expect(setup.captureCharFrame()).not.toContain('当前配置');
+		}
+		await act(async () => setup.mockInput.typeText('X'));
 		await settle(setup);
-		expect(JSON.parse(readCurrentConfigText('agy'))).toEqual({showTips: false});
+		expect(readFileSync(path, 'utf8')).toBe(before);
 	} finally {
 		act(() => setup.renderer.destroy());
 		home.restore();

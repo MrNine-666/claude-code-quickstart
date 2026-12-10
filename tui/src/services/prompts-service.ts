@@ -1,5 +1,5 @@
 import {claudeMdPath, readInstalledClaudeMd} from '../core/prompts.js';
-import {atomicWrite} from '../core/fs-utils.js';
+import {atomicWrite, createFileIfMissing} from '../core/fs-utils.js';
 import {codexAgentsPath, piAgentsPath} from '../core/paths.js';
 import {openExternalFile, type OpenExternalFileResult} from '../core/open-file.js';
 import type {AgentContext} from '../state/manage-state.js';
@@ -8,15 +8,7 @@ import {existsSync, readFileSync} from 'node:fs';
 import {agyRulePath} from '../core/agy-rules.js';
 
 // Antigravity App/CLI 共享规则是多文件 owner，不走下方单文件 API。
-export {
-	agyRulePath,
-	createAgyModuleRuleId,
-	deleteAgyRule,
-	listAgyRules,
-	readAgyRule,
-	saveAgyRule,
-	type AgyRuleFile
-} from '../core/agy-rules.js';
+export {agyModuleRuleId, agyRulePath, createAgyRule, listAgyRules, readAgyRule, type AgyRuleFile} from '../core/agy-rules.js';
 
 // Prompts service：TUI 视图唯一入口，按 agentContext 切换全局规则目标文件。
 // Claude Code → ~/.claude/CLAUDE.md；Codex → ~/.codex/AGENTS.md。
@@ -66,6 +58,17 @@ export function openRulesFile(target: PromptsTarget = 'cc'): Promise<OpenExterna
 /** 外部打开 Antigravity 规则；只用于已列为普通文件的受管 identity。 */
 export function openAgyRuleFile(id: string): Promise<OpenExternalFileResult> {
 	return openExternalFile(agyRulePath(id));
+}
+
+/** 新增：规则文件缺失时创建空文件，已存在不覆盖；之后由外部应用编辑。 */
+export function createRulesFile(
+	target: PromptsTarget = 'cc'
+): {readonly ok: true; readonly created: boolean} | {readonly ok: false; readonly error: string} {
+	try {
+		return {ok: true, created: createFileIfMissing(targetPath(target), '')};
+	} catch (error) {
+		return {ok: false, error: error instanceof Error ? error.message : String(error)};
+	}
 }
 
 /** 兼容旧调用：获取 CLAUDE.md 文件路径。 */

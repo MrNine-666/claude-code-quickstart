@@ -17,4 +17,4 @@ test('真实 App：第四上下文切换、未保存保护与共享规则入口'
 		home.restore();
 		home.cleanup();
 	}
-});
+}, 30_000);

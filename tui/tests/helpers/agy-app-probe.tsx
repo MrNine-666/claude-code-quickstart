@@ -8,19 +8,24 @@ import {useRenderer} from '@opentui/react';
 import {KeymapProvider} from '@opentui/keymap/react';
 import {createDefaultOpenTuiKeymap} from '@opentui/keymap/opentui';
 import {testRender} from '@opentui/react/test-utils';
+import {existsSync, readFileSync} from 'node:fs';
+import {join} from 'node:path';
 import {createTempHome} from './temp-home.js';
 import {resetToasts} from '../../src/components/toast-store.js';
 
 const home = createTempHome('ccq-agy-app-');
+const spawnCalls: string[] = [];
 // Only external process/network boundaries are replaced. No service/view/core mocks.
 mock.module('node:child_process', () => ({
 	...childProcess,
-	spawn: () => {
+	spawn: (command: string, args: readonly string[] = []) => {
+		spawnCalls.push([command, ...args].join(' '));
 		const child = Object.assign(new EventEmitter(), {
 			stdout: new PassThrough(),
 			stderr: new PassThrough(),
 			stdin: new PassThrough(),
-			kill: () => true
+			kill: () => true,
+			unref: () => {}
 		});
 		queueMicrotask(() => {
 			child.stdout.end();
@@ -127,7 +132,12 @@ try {
 	await act(async () => setup.mockInput.pressEnter());
 	await settle();
 	if (process.argv.includes('--capture')) console.log('=== Config 130x42 ===\n' + setup.captureCharFrame());
-	assert(setup.captureCharFrame().includes('编辑通用设置'));
+	// 与其他三侧一致：只预览 + O 外部打开，没有编辑入口。
+	assert(setup.captureCharFrame().includes('打开文件'));
+	assert(!setup.captureCharFrame().includes('编辑通用设置'));
+	await act(async () => setup.mockInput.pressKey('e'));
+	await settle();
+	assert(!setup.captureCharFrame().includes('当前配置'));
 	await pressEscape();
 	await arrow('down'); // Shared App/CLI rules.
 	await act(async () => setup.mockInput.pressEnter());
@@ -135,13 +145,53 @@ try {
 	assert(setup.captureCharFrame().includes('App/CLI 共用'));
 	assert(setup.captureCharFrame().includes('config/GEMINI.md'));
 	if (process.argv.includes('--capture')) console.log('=== Rules 130x42 ===\n' + setup.captureCharFrame());
+	// 新增模块规则：a 输入文件名 → 创建带 trigger 模板的文件并调用外部应用打开。
+	await act(async () => setup.mockInput.pressKey('a'));
+	await settle();
+	assert(setup.captureCharFrame().includes('新增模块规则'));
+	await act(async () => setup.mockInput.typeText('frontend'));
+	await settle();
+	await act(async () => setup.mockInput.pressEnter());
+	await settle();
+	const moduleRule = join(home.path, '.gemini/config/rules/frontend.md');
+	assert.equal(readFileSync(moduleRule, 'utf8'), '---\ntrigger: always_on\n---\n\n');
+	assert(
+		spawnCalls.some(call => call.includes('frontend.md')),
+		'new module rule opened externally'
+	);
+	assert(setup.captureCharFrame().includes('config/rules/frontend.md'));
+	// 未创建的固定文件：预览空页按 a 新增。
+	await arrow('up');
+	await arrow('up');
+	await arrow('up');
+	await arrow('up');
+	await arrow('down'); // GEMINI.md（列表第 2 项）
+	await act(async () => setup.mockInput.pressEnter());
+	await settle();
+	await act(async () => setup.mockInput.pressKey('a'));
+	await settle();
+	assert(existsSync(join(home.path, '.gemini/GEMINI.md')), 'missing standalone rule created');
+	assert(spawnCalls.some(call => call.includes('GEMINI.md')));
+	await pressEscape(); // preview -> list
+	await pressEscape(); // list -> nav
+	await arrow('up'); // Config.
+	await act(async () => setup.mockInput.pressEnter());
+	await settle();
+	await arrow('up'); // Header.
+	for (let i = 0; i < 3; i++) await arrow('left'); // -> Claude Code.
+	await arrow('down');
+	// Claude Code 配置文件缺失：空页按 a 新增最小合法 JSON。
+	await act(async () => setup.mockInput.pressKey('a'));
+	await settle();
+	assert.equal(readFileSync(join(home.path, '.claude/settings.json'), 'utf8'), '{}\n');
 	await pressEscape();
+	await arrow('down');
 	await arrow('down');
 	await arrow('down');
 	await arrow('down'); // Extensions.
 	await act(async () => setup.mockInput.pressEnter());
 	await settle();
-	assert(setup.captureCharFrame().includes('Antigravity CLI 暂不支持扩展管理'));
+	assert(setup.captureCharFrame().includes('Pi'));
 	console.log('Antigravity real App context/dirty/navigation probe passed');
 } finally {
 	act(() => setup.renderer.destroy());

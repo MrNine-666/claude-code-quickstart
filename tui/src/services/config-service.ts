@@ -21,8 +21,14 @@ import {
 } from '../core/pi-config.js';
 import {openExternalFile, type OpenExternalFileResult} from '../core/open-file.js';
 import {existsSync} from 'node:fs';
-import {agySettingsPath, projectAgySettings, readAgySettingsDocument, writeAgySettingsProjection} from '../core/agy-settings.js';
-import {atomicWrite} from '../core/fs-utils.js';
+import {
+	agySettingsPath,
+	isAgySafePath,
+	projectAgySettings,
+	readAgySettingsDocument,
+	writeAgySettingsProjection
+} from '../core/agy-settings.js';
+import {atomicWrite, createFileIfMissing} from '../core/fs-utils.js';
 import {parseEditableJson} from '../core/editable-json.js';
 import {codexConfigPath, piSettingsPath} from '../core/paths.js';
 import type {AgentContext} from '../state/manage-state.js';
@@ -94,8 +100,25 @@ export function getConfigPath(target: ConfigTarget = 'cc'): string {
 
 /** 通过系统默认关联应用打开配置文件。 */
 export function openConfigFile(target: ConfigTarget = 'cc'): Promise<OpenExternalFileResult> {
-	if (target === 'agy') return Promise.resolve({ok: false, error: '请使用内嵌编辑器'});
 	return openExternalFile(getConfigPath(target));
+}
+
+export type CreateFileResult = {readonly ok: true; readonly created: boolean} | {readonly ok: false; readonly error: string};
+
+/** 新增：文件缺失时创建最小合法内容（JSON 为 `{}`，TOML 为空），已存在不覆盖；之后由外部应用编辑。 */
+export function createConfigFile(target: ConfigTarget = 'cc'): CreateFileResult {
+	try {
+		if (target === 'agy') {
+			if (!isAgySafePath()) return {ok: false, error: 'Antigravity CLI settings.json 路径是链接或非普通文件'};
+			if (existsSync(agySettingsPath())) return {ok: true, created: false};
+			// 经 owner 写入：受限权限与原子替换。
+			const written = writeAgySettingsProjection('settings', '{}');
+			return written.ok ? {ok: true, created: true} : written;
+		}
+		return {ok: true, created: createFileIfMissing(getConfigPath(target), target === 'cx' ? '' : '{}\n')};
+	} catch {
+		return {ok: false, error: '配置文件创建失败，请检查目录权限'};
+	}
 }
 
 /** 判断配置目标文件是否存在；用于区分“文件不存在”和“过滤后暂无本页管辖项”。 */

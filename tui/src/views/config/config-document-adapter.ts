@@ -1,5 +1,6 @@
 import {
 	configFileExists,
+	createConfigFile,
 	fillMissingIntoText,
 	getConfigPath,
 	loadRecommendationAnnotated,
@@ -29,7 +30,13 @@ export function createConfigDocumentAdapter(target: ConfigTarget): ManagedDocume
 	const isPi = target === 'pi';
 	const configPath = getConfigPath(target);
 	const recommendationContent = loadRecommendationAnnotated(target) ?? '';
-	const excludedDomains = isCodex ? '已排除供应商/MCP配置' : isPi ? '已排除凭据/模型/MCP/Skills/Extensions配置' : '已排除供应商配置';
+	const excludedDomains = isCodex
+		? '已排除供应商/MCP配置'
+		: isPi
+			? '已排除凭据/模型/MCP/Skills/Extensions配置'
+			: target === 'agy'
+				? '已排除供应商/登录配置'
+				: '已排除供应商配置';
 
 	return {
 		key: target,
@@ -73,7 +80,14 @@ export function createConfigDocumentAdapter(target: ConfigTarget): ManagedDocume
 						: `已补全 ${result.changed} 项缺失配置到编辑器（可撤销，保存后生效）`
 			};
 		},
-		...(target === 'agy' ? {} : {openExternal: () => openConfigFile(target)}),
+		openExternal: () => openConfigFile(target),
+		create: async () => {
+			const created = createConfigFile(target);
+			if (!created.ok) return created;
+			const opened = await openConfigFile(target);
+			return opened.ok ? created : opened;
+		},
+		createSuccessMessage: `已新建 ${configPath}，并在外部应用中打开`,
 		save: content => saveConfigText(content, target)
 	};
 }

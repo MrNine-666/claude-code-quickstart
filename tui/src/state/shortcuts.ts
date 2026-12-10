@@ -493,26 +493,27 @@ function promptsShortcuts(subMode: ViewSubMode): readonly Shortcut[] {
 		return buildShortcuts([
 			{command: PROMPTS_COMMANDS.LIST_UP, label: '选择'},
 			{command: PROMPTS_COMMANDS.LIST_DOWN, label: '选择'},
-			{command: PROMPTS_COMMANDS.SELECT, label: '打开'},
-			{command: PROMPTS_COMMANDS.ADD, label: '新建模块规则'},
-			{command: PROMPTS_COMMANDS.DELETE, label: '删除'},
+			{command: PROMPTS_COMMANDS.SELECT, label: '预览'},
+			{command: PROMPTS_COMMANDS.ADD, label: '新增模块规则'},
 			{command: VIEW_COMMON_COMMANDS.EXIT_TO_NAV, label: '返回菜单'}
 		]);
-	if (subMode === 'agy-name' || subMode === 'agy-delete')
-		return buildShortcuts([
-			{command: PROMPTS_COMMANDS.SELECT, label: subMode === 'agy-name' ? '创建' : '确认删除'},
-			{command: PROMPTS_COMMANDS.EDITOR_CANCEL, label: '取消'}
+	if (subMode === 'agy-name')
+		return manualShortcuts([
+			{key: 'Enter', label: '新增'},
+			{key: 'Esc', label: '取消'}
 		]);
-	if (subMode === 'view-render-agy' || subMode === 'view-empty-agy')
+	// agy 多文件：单文件预览与其他三侧相同，仅返回目标是文件列表。
+	if (subMode.startsWith('agy-doc-'))
 		return buildShortcuts([
-			{command: subMode === 'view-empty-agy' ? PROMPTS_COMMANDS.ADD : PROMPTS_COMMANDS.EDIT_ENTRY, label: '编辑规则'},
-			...(subMode === 'view-render-agy' ? [{command: PROMPTS_COMMANDS.OPEN_FILE, label: '打开文件'}] : []),
-			{command: PROMPTS_COMMANDS.EDITOR_CANCEL, label: '返回列表'}
-		]);
-	if (subMode === 'edit-agy')
-		return buildShortcuts([
-			{command: PROMPTS_COMMANDS.EDITOR_SAVE, label: '保存'},
-			{command: PROMPTS_COMMANDS.EDITOR_CANCEL, label: '返回/确认草稿'}
+			...(subMode === 'agy-doc-view-render'
+				? [
+						{command: PROMPTS_COMMANDS.PREVIEW_UP, label: '滚动'},
+						{command: PROMPTS_COMMANDS.PREVIEW_DOWN, label: '滚动'},
+						{command: PROMPTS_COMMANDS.OPEN_FILE, label: '打开文件'}
+					]
+				: [{command: PROMPTS_COMMANDS.ADD, label: '新增'}]),
+			{command: VIEW_COMMON_COMMANDS.EXIT_TO_NAV, label: '返回列表'},
+			{command: VIEW_COMMON_COMMANDS.EXIT_TO_NAV_LEFT, label: '返回列表'}
 		]);
 	if (subMode === 'view-render') {
 		return buildShortcuts([
@@ -524,22 +525,13 @@ function promptsShortcuts(subMode: ViewSubMode): readonly Shortcut[] {
 		]);
 	}
 	return buildShortcuts([
+		...(subMode === 'view-empty' ? [{command: PROMPTS_COMMANDS.ADD, label: '新增'}] : []),
 		{command: VIEW_COMMON_COMMANDS.EXIT_TO_NAV, label: '返回菜单'},
 		{command: VIEW_COMMON_COMMANDS.EXIT_TO_NAV_LEFT, label: '返回菜单'}
 	]);
 }
 
 function configShortcuts(subMode: ViewSubMode): readonly Shortcut[] {
-	if (subMode === 'view-render-agy' || subMode === 'view-empty-agy')
-		return buildShortcuts([
-			{command: subMode === 'view-empty-agy' ? CONFIG_COMMANDS.ADD : CONFIG_COMMANDS.EDIT_ENTRY, label: '编辑通用设置'},
-			{command: VIEW_COMMON_COMMANDS.EXIT_TO_NAV, label: '返回菜单'}
-		]);
-	if (subMode === 'edit-agy')
-		return buildShortcuts([
-			{command: CONFIG_COMMANDS.EDITOR_SAVE, label: '保存'},
-			{command: CONFIG_COMMANDS.EDITOR_CANCEL, label: '返回/确认草稿'}
-		]);
 	if (subMode === 'view-render') {
 		return buildShortcuts([
 			{command: CONFIG_COMMANDS.PREVIEW_UP, label: '滚动'},
@@ -550,6 +542,7 @@ function configShortcuts(subMode: ViewSubMode): readonly Shortcut[] {
 		]);
 	}
 	return buildShortcuts([
+		...(subMode === 'view-empty' ? [{command: CONFIG_COMMANDS.ADD, label: '新增'}] : []),
 		{command: VIEW_COMMON_COMMANDS.EXIT_TO_NAV, label: '返回菜单'},
 		{command: VIEW_COMMON_COMMANDS.EXIT_TO_NAV_LEFT, label: '返回菜单'}
 	]);

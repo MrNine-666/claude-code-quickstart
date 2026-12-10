@@ -206,7 +206,7 @@ export const skillsBindings: Binding[] = commandBindings({
 // ------------------------------------------------------------
 export const PROMPTS_COMMANDS = {
 	// view 态入口（只读展示 / 空状态）
-	ADD: 'prompts:add', // a 新建（空白编辑器）
+	ADD: 'prompts:add', // a 新增（创建缺失文件后外部打开；agy 列表为新增模块规则）
 	EDIT_ENTRY: 'prompts:edit-entry', // e 编辑现有（载入磁盘内容）
 	OPEN_FILE: 'prompts:open-file', // o 使用系统默认关联应用打开规则文件
 	// edit 态主操作
@@ -218,22 +218,17 @@ export const PROMPTS_COMMANDS = {
 	// Antigravity 多文件规则列表
 	LIST_UP: 'prompts:list-up',
 	LIST_DOWN: 'prompts:list-down',
-	SELECT: 'prompts:select', // Enter 打开文件 / 确认新建或删除
-	DELETE: 'prompts:delete' // d 删除选中的单个规则文件（强确认）
+	SELECT: 'prompts:select' // Enter 预览选中的规则文件
 } as const;
 
 export const promptsBindings: Binding[] = commandBindings({
 	[PROMPTS_COMMANDS.ADD]: 'a',
-	[PROMPTS_COMMANDS.EDIT_ENTRY]: 'e',
-	[PROMPTS_COMMANDS.EDITOR_SAVE]: editingShortcutKey('s'),
-	[PROMPTS_COMMANDS.EDITOR_CANCEL]: 'escape',
 	[PROMPTS_COMMANDS.OPEN_FILE]: 'o',
 	[PROMPTS_COMMANDS.PREVIEW_UP]: 'up',
 	[PROMPTS_COMMANDS.PREVIEW_DOWN]: 'down',
 	[PROMPTS_COMMANDS.LIST_UP]: 'up',
 	[PROMPTS_COMMANDS.LIST_DOWN]: 'down',
-	[PROMPTS_COMMANDS.SELECT]: 'enter',
-	[PROMPTS_COMMANDS.DELETE]: 'd'
+	[PROMPTS_COMMANDS.SELECT]: 'enter'
 });
 
 // 配置文件视图 commands（view-first：只读展示 ↔ a/e 编辑 ↔ 普通保存）

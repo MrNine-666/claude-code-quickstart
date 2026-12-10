@@ -184,6 +184,23 @@ export function ManagedDocumentView({
 			.catch(error => toast.error(error instanceof Error ? error.message : String(error)));
 	}
 
+	function createFile(): void {
+		const create = adapter.create;
+		if (!create) return;
+		void create()
+			.then(result => {
+				refreshView();
+				if (!result.ok) toast.error(result.error);
+				else
+					toast.success(
+						result.created
+							? (adapter.createSuccessMessage ?? '已新建文件，并在外部应用中打开')
+							: (adapter.openSuccessMessage ?? '已在外部应用中打开文件')
+					);
+			})
+			.catch(error => toast.error(error instanceof Error ? error.message : String(error)));
+	}
+
 	useKeyboard(keyEvent => {
 		if (!active || confirming) {
 			return;
@@ -199,6 +216,10 @@ export function ManagedDocumentView({
 			}
 			if (name === 'o' && snapshot.hasContent && adapter.openExternal) {
 				openExternalFile();
+				return;
+			}
+			if (!editingEnabled && name === 'a' && !snapshot.hasContent && adapter.create) {
+				createFile();
 				return;
 			}
 			if (editingEnabled && ((name === 'e' && snapshot.hasContent) || (name === 'a' && !snapshot.hasContent))) {

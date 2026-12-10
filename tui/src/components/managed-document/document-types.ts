@@ -19,6 +19,9 @@ export type ManagedDocumentImportResult =
 
 export type ManagedDocumentOpenResult = {readonly ok: true} | {readonly ok: false; readonly error: string};
 
+/** 新增：文件缺失时创建并交给外部应用；created=false 表示文件已存在、只打开。 */
+export type ManagedDocumentCreateResult = {readonly ok: true; readonly created: boolean} | {readonly ok: false; readonly error: string};
+
 export type ManagedDocumentAdapter = {
 	readonly key: string;
 	readonly title: string;
@@ -39,5 +42,8 @@ export type ManagedDocumentAdapter = {
 	readonly createInitial: () => string;
 	readonly importInto?: (editorText: string) => ManagedDocumentImportResult;
 	readonly openExternal?: () => Promise<ManagedDocumentOpenResult>;
+	/** 只预览页面的新增入口（空页按 a）；不提供内嵌编辑。 */
+	readonly create?: () => Promise<ManagedDocumentCreateResult>;
+	readonly createSuccessMessage?: string;
 	readonly save: (content: string) => ManagedDocumentSaveResult;
 };

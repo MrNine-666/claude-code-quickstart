@@ -1,5 +1,12 @@
 import type {ManagedDocumentAdapter, ManagedDocumentSnapshot} from '../../components/managed-document/document-types.js';
-import {getRulesPath, openRulesFile, type PromptsTarget, readCurrentRules, saveRules} from '../../services/prompts-service.js';
+import {
+	createRulesFile,
+	getRulesPath,
+	openRulesFile,
+	type PromptsTarget,
+	readCurrentRules,
+	saveRules
+} from '../../services/prompts-service.js';
 
 function loadRulesSnapshot(target: PromptsTarget): ManagedDocumentSnapshot {
 	const content = readCurrentRules(target) ?? '';
@@ -23,6 +30,13 @@ export function createPromptsDocumentAdapter(target: PromptsTarget): ManagedDocu
 		load: () => loadRulesSnapshot(target),
 		createInitial: () => readCurrentRules(target) ?? '',
 		openExternal: () => openRulesFile(target),
+		create: async () => {
+			const created = createRulesFile(target);
+			if (!created.ok) return created;
+			const opened = await openRulesFile(target);
+			return opened.ok ? created : opened;
+		},
+		createSuccessMessage: `已新建 ${rulesPath}，并在外部应用中打开`,
 		save: content => saveRules(content, target)
 	};
 }
