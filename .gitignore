@@ -12,6 +12,7 @@ AGENTS.md
 /GLOSSARY-MAP.md
 /docs/agents/
 /docs/adr/
+/docs/research/
 
 # ─── main/dist 人工脚本；二进制、gzip 和临时产物继续忽略 ───
 /dist/*
