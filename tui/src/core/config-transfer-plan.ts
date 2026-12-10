@@ -250,7 +250,7 @@ async function snapshotCategory(
 	options: ConfigTransferExportOptions
 ): Promise<TransferResult<CategorySnapshot>> {
 	if (tool === 'agy' && category !== 'rules' && category !== 'mcp' && category !== 'skills') {
-		if (category !== 'providers' && category !== 'settings') return transferFail('validation', 'Antigravity 分类尚未接入');
+		if (category !== 'providers' && category !== 'settings') return transferFail('validation', '不支持导出该配置分类');
 		const result = snapshotAgySettingsSection(category, includeCredentials);
 		if (!result.ok) return result;
 		return snapshotResult(

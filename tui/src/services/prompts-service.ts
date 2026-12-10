@@ -16,14 +16,17 @@ export {agyModuleRuleId, agyRulePath, createAgyRule, listAgyRules, readAgyRule, 
 
 export type PromptsTarget = AgentContext;
 
+// Antigravity 全局规则是多文件，由 core/agy-rules.ts 管理；单文件接口拒绝，不回退到其他 Agent。
+const AGY_SINGLE_FILE_ERROR = 'Antigravity 全局规则为多文件，不适用单文件规则接口';
+
 function targetPath(target: PromptsTarget): string {
-	if (target === 'agy') throw new Error('Antigravity 共享全局规则尚未接入');
+	if (target === 'agy') throw new Error(AGY_SINGLE_FILE_ERROR);
 	return target === 'cx' ? codexAgentsPath() : target === 'pi' ? piAgentsPath() : claudeMdPath();
 }
 
 /** 读取当前已安装的全局规则（不存在返回 null）。 */
 export function readCurrentRules(target: PromptsTarget = 'cc'): string | null {
-	if (target === 'agy') throw new Error('Antigravity 共享全局规则尚未接入');
+	if (target === 'agy') throw new Error(AGY_SINGLE_FILE_ERROR);
 	if (target === 'cc') {
 		return readInstalledClaudeMd();
 	}

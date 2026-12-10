@@ -92,7 +92,7 @@ export function SkillsView({services, cache, active = true, onSubModeChange, onB
 	const pageActive = active && !skillsModalOpen(view.mode);
 	return (
 		<box flexDirection="column" flexGrow={1} minHeight={0}>
-			<ViewHeader title="Skills 技能管理" subtitle="维护 Claude Code、Codex、Pi Skills（搜索、安装、更新、卸载）" />
+			<ViewHeader title="Skills 技能管理" subtitle="维护 Claude Code、Codex、Pi、Antigravity Skills（搜索、安装、更新、卸载）" />
 			{renderDetectionNotice(detection)}
 			{renderPage(view, detection, pageActive, dispatch, focusInstallSearch, submitInstallSearch)}
 			{view.mode === 'select-install-target' || view.mode === 'manage-inject' ? <SkillsInstallTargetModal view={view} /> : null}
