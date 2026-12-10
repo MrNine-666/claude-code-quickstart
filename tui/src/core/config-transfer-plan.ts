@@ -9,6 +9,7 @@ import {
 } from './agy-settings.js';
 import {importAgySettingsSection, snapshotAgySettingsSection} from './config-transfer-agy.js';
 import {agyProvidersDir} from './agy-provider.js';
+import {AGY_STANDALONE_RULES, agyRulePath} from './agy-rules.js';
 import {
 	cpSync,
 	existsSync,
@@ -245,7 +246,7 @@ async function snapshotCategory(
 	includeCredentials: boolean,
 	options: ConfigTransferExportOptions
 ): Promise<TransferResult<CategorySnapshot>> {
-	if (tool === 'agy') {
+	if (tool === 'agy' && category !== 'rules') {
 		if (category !== 'providers' && category !== 'settings') return transferFail('validation', 'Antigravity 分类尚未接入');
 		const result = snapshotAgySettingsSection(category, includeCredentials);
 		if (!result.ok) return result;
@@ -394,7 +395,7 @@ async function snapshotCategory(
 	}
 
 	if (category === 'rules') {
-		const result = snapshotRulesSection(tool as 'cc' | 'cx' | 'pi');
+		const result = snapshotRulesSection(tool as 'cc' | 'cx' | 'pi' | 'agy');
 		if (!result.ok) {
 			return result;
 		}
@@ -825,6 +826,8 @@ async function runCategoryImport(
 			return importRulesSection('cx', data, {dryRun, mode});
 		case 'pi:rules':
 			return importRulesSection('pi', data, {dryRun, mode});
+		case 'agy:rules':
+			return importRulesSection('agy', data, {dryRun, mode});
 		case 'cc:mcp':
 		case 'cx:mcp':
 		case 'pi:mcp':
@@ -852,8 +855,10 @@ async function runCategoryImport(
  * 目录级 target（providers/skills/extensions）保证同一分类内的新增文件也能回滚。
  */
 function categoryTargetPaths(tool: TransferTool, category: string, data: unknown, skillsLockPath?: string): readonly string[] {
-	if (tool === 'agy')
+	if (tool === 'agy') {
+		if (category === 'rules') return [...AGY_STANDALONE_RULES.map(agyRulePath), agyRulePath('config/rules')];
 		return category === 'providers' ? [agySettingsPath(), agyProvidersDir()] : category === 'settings' ? [agySettingsPath()] : [];
+	}
 	if (tool === 'ccq' && category === 'mcp-library') {
 		// 契约覆盖会立即投影到各 Agent，投影目标同分类回滚。
 		return [vaultPath(), claudeJsonPath(), settingsPath(), codexConfigPath(), piMcpConfigPath(), piMcpAdapterOverridesPath()];
@@ -1253,7 +1258,7 @@ export async function applyConfigTransferImport(
 		const snapshot = createCategorySnapshot(
 			categoryTargetPaths(identity.tool, identity.category, section.data, categoryOptions.skills?.lockPath),
 			options.tempDir,
-			identity.tool === 'agy' ? (identity.category as AgySettingsDomain) : undefined
+			identity.tool === 'agy' && identity.category !== 'rules' ? (identity.category as AgySettingsDomain) : undefined
 		);
 		if (!snapshot.ok) {
 			failures.push({tool: identity.tool, category: identity.category, error: snapshot.error, restored: true});

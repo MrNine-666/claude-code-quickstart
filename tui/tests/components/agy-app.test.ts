@@ -3,7 +3,7 @@ import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {createTempHome} from '../helpers/temp-home.js';
 
-test('真实 App：第四上下文切换、未保存保护与未接入规则反馈', () => {
+test('真实 App：第四上下文切换、未保存保护与共享规则入口', () => {
 	const home = createTempHome('ccq-agy-app-host-');
 	try {
 		const result = spawnSync(process.execPath, [fileURLToPath(new URL('../helpers/agy-app-probe.tsx', import.meta.url))], {

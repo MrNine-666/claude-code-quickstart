@@ -492,6 +492,31 @@ function skillsShortcuts(subMode: ViewSubMode): readonly Shortcut[] {
 }
 
 function promptsShortcuts(subMode: ViewSubMode): readonly Shortcut[] {
+	if (subMode === 'agy-list')
+		return buildShortcuts([
+			{command: PROMPTS_COMMANDS.LIST_UP, label: '选择'},
+			{command: PROMPTS_COMMANDS.LIST_DOWN, label: '选择'},
+			{command: PROMPTS_COMMANDS.SELECT, label: '打开'},
+			{command: PROMPTS_COMMANDS.ADD, label: '新建模块规则'},
+			{command: PROMPTS_COMMANDS.DELETE, label: '删除'},
+			{command: VIEW_COMMON_COMMANDS.EXIT_TO_NAV, label: '返回菜单'}
+		]);
+	if (subMode === 'agy-name' || subMode === 'agy-delete')
+		return buildShortcuts([
+			{command: PROMPTS_COMMANDS.SELECT, label: subMode === 'agy-name' ? '创建' : '确认删除'},
+			{command: PROMPTS_COMMANDS.EDITOR_CANCEL, label: '取消'}
+		]);
+	if (subMode === 'view-render-agy' || subMode === 'view-empty-agy')
+		return buildShortcuts([
+			{command: subMode === 'view-empty-agy' ? PROMPTS_COMMANDS.ADD : PROMPTS_COMMANDS.EDIT_ENTRY, label: '编辑规则'},
+			...(subMode === 'view-render-agy' ? [{command: PROMPTS_COMMANDS.OPEN_FILE, label: '打开文件'}] : []),
+			{command: PROMPTS_COMMANDS.EDITOR_CANCEL, label: '返回列表'}
+		]);
+	if (subMode === 'edit-agy')
+		return buildShortcuts([
+			{command: PROMPTS_COMMANDS.EDITOR_SAVE, label: '保存'},
+			{command: PROMPTS_COMMANDS.EDITOR_CANCEL, label: '返回/确认草稿'}
+		]);
 	if (subMode === 'view-render') {
 		return buildShortcuts([
 			{command: PROMPTS_COMMANDS.PREVIEW_UP, label: '滚动'},

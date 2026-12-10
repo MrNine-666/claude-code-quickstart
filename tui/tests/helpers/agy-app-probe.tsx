@@ -129,11 +129,12 @@ try {
 	if (process.argv.includes('--capture')) console.log('=== Config 130x42 ===\n' + setup.captureCharFrame());
 	assert(setup.captureCharFrame().includes('编辑通用设置'));
 	await pressEscape();
-	await arrow('down'); // Rules, not connected.
+	await arrow('down'); // Shared App/CLI rules.
 	await act(async () => setup.mockInput.pressEnter());
 	await settle();
-	assert(setup.captureCharFrame().includes('共享全局规则尚未接入'));
-	if (process.argv.includes('--capture')) console.log('=== Unavailable 130x42 ===\n' + setup.captureCharFrame());
+	assert(setup.captureCharFrame().includes('App/CLI 共用'));
+	assert(setup.captureCharFrame().includes('config/GEMINI.md'));
+	if (process.argv.includes('--capture')) console.log('=== Rules 130x42 ===\n' + setup.captureCharFrame());
 	await pressEscape();
 	await arrow('down');
 	await arrow('down');

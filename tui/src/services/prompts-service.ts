@@ -5,6 +5,17 @@ import {openExternalFile, type OpenExternalFileResult} from '../core/open-file.j
 import type {AgentContext} from '../state/manage-state.js';
 import {existsSync, readFileSync} from 'node:fs';
 
+// Antigravity App/CLI 共享规则是多文件 owner，不走下方单文件 API。
+export {
+	agyRulePath,
+	createAgyModuleRuleId,
+	deleteAgyRule,
+	listAgyRules,
+	readAgyRule,
+	saveAgyRule,
+	type AgyRuleFile
+} from '../core/agy-rules.js';
+
 // Prompts service：TUI 视图唯一入口，按 agentContext 切换全局规则目标文件。
 // Claude Code → ~/.claude/CLAUDE.md；Codex → ~/.codex/AGENTS.md。
 // Pi → ~/.pi/agent/AGENTS.md；本服务只负责现有规则文件。

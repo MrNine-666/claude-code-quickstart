@@ -106,6 +106,7 @@ export const TRANSFER_CATEGORY_REGISTRY: readonly TransferCategoryDefinition[] =
 	{tool: 'cc', category: 'rules', label: '全局规则', phase: 'rules'},
 	{tool: 'cx', category: 'rules', label: '全局规则', phase: 'rules'},
 	{tool: 'pi', category: 'rules', label: '全局规则', phase: 'rules'},
+	{tool: 'agy', category: 'rules', label: '全局规则（App/CLI 共用）', phase: 'rules'},
 	{tool: 'cc', category: 'mcp', label: 'MCP', phase: 'mcp'},
 	{tool: 'cx', category: 'mcp', label: 'MCP', phase: 'mcp'},
 	{tool: 'pi', category: 'mcp', label: 'MCP', phase: 'mcp'},
@@ -377,7 +378,7 @@ export function parseBundleEnvelope(input: unknown): TransferResult<BundleEnvelo
 // Portable file tree
 // ---------------------------------------------------------------------------
 
-export const PORTABLE_TREE_ROOTS = ['ccq', 'claude', 'agents', 'codex', 'pi-agent'] as const;
+export const PORTABLE_TREE_ROOTS = ['ccq', 'claude', 'agents', 'codex', 'pi-agent', 'gemini'] as const;
 export type PortableTreeRootId = (typeof PORTABLE_TREE_ROOTS)[number];
 
 /** 允许出现在包中的受限权限集合，拒绝 setuid/setgid/world-writable。 */

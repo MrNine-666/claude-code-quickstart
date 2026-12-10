@@ -1,6 +1,7 @@
 import {existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, symlinkSync, unlinkSync} from 'node:fs';
 import {dirname, isAbsolute, join, posix, relative, resolve, sep} from 'node:path';
 
+import {agyRulesRoot, isAgyRuleId, listAgyRules} from './agy-rules.js';
 import {atomicWrite, readJsonFileStrict, SECRET_FILE_MODE} from './fs-utils.js';
 import {claudeDir, codexConfigPath, codexDir, piAgentDir, piSettingsPath, resolveHome} from './paths.js';
 import {
@@ -407,7 +408,14 @@ type RulesTarget = {
 	readonly dirs: readonly string[];
 };
 
-function rulesTarget(tool: TransferSectionTool): RulesTarget {
+type RulesTool = TransferSectionTool | 'agy';
+
+function rulesTarget(tool: RulesTool): RulesTarget {
+	if (tool === 'agy') {
+		// 只取受管 standalone 与 config/rules 直接子 .md；嵌套、非规则文件与插件/manifest 不迁移。
+		const files = listAgyRules().files.flatMap(file => (file.state === 'missing' ? [] : [file.id]));
+		return {root: 'gemini', baseDir: agyRulesRoot(), files, dirs: []};
+	}
 	if (tool === 'cc') {
 		return {root: 'claude', baseDir: claudeDir(), files: ['CLAUDE.md'], dirs: ['rules']};
 	}
@@ -470,6 +478,7 @@ export function collectPortableTreeEntries(
 		options.all === true || options.files.includes(relativePath) || options.dirs.some(dir => relativePath.startsWith(`${dir}/`));
 	const shouldDescend = (relativePath: string): boolean =>
 		options.all === true ||
+		options.files.some(file => file.startsWith(`${relativePath}/`)) ||
 		options.dirs.some(dir => relativePath === dir || relativePath.startsWith(`${dir}/`) || dir.startsWith(`${relativePath}/`));
 
 	const walk = (dir: string, prefix: string): void => {
@@ -577,8 +586,8 @@ export function collectPortableTreeEntries(
 	return transferOk({entries, warnings});
 }
 
-/** 快照全局规则（CC: CLAUDE.md + rules/**；CX/Pi: AGENTS.md）。 */
-export function snapshotRulesSection(tool: TransferSectionTool): TransferResult<RulesSection> {
+/** 快照全局规则（CC: CLAUDE.md + rules/**；CX/Pi: AGENTS.md；agy: App/CLI 共用受管文件）。 */
+export function snapshotRulesSection(tool: RulesTool): TransferResult<RulesSection> {
 	const target = rulesTarget(tool);
 	const collected = collectPortableTreeEntries({
 		root: target.root,
@@ -594,12 +603,13 @@ export function snapshotRulesSection(tool: TransferSectionTool): TransferResult<
 	return transferOk({entries: collected.data.entries}, collected.data.warnings);
 }
 
-function rulesPathAllowed(target: RulesTarget, path: string): boolean {
+function rulesPathAllowed(tool: RulesTool, target: RulesTarget, path: string): boolean {
+	if (tool === 'agy') return isAgyRuleId(path);
 	return target.files.includes(path) || target.dirs.some(dir => path.startsWith(`${dir}/`));
 }
 
 /** 校验包中的规则分类（导入边界；只接受该工具受支持的相对路径）。 */
-export function parseRulesSection(tool: TransferSectionTool, value: unknown): TransferResult<RulesSection> {
+export function parseRulesSection(tool: RulesTool, value: unknown): TransferResult<RulesSection> {
 	if (!isRecord(value) || !Array.isArray(value.entries)) {
 		return transferFail('validation', '规则分类内容无效');
 	}
@@ -614,7 +624,7 @@ export function parseRulesSection(tool: TransferSectionTool, value: unknown): Tr
 
 		if (
 			parsed.data.root !== target.root ||
-			!rulesPathAllowed(target, parsed.data.path) ||
+			!rulesPathAllowed(tool, target, parsed.data.path) ||
 			excludedTransferAuthFile(parsed.data.path) ||
 			excludedTransferAuthSymlink(parsed.data)
 		) {
@@ -821,7 +831,7 @@ export function replacePortableTreeEntries(
 
 /** 默认合并；覆盖仅替换该工具明确拥有的全局规则范围。 */
 export function importRulesSection(
-	tool: TransferSectionTool,
+	tool: RulesTool,
 	data: unknown,
 	options: {readonly dryRun?: boolean; readonly mode?: TransferImportMode} = {}
 ): TransferResult<SectionMergeReport> {

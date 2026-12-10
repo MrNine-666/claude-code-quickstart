@@ -1052,12 +1052,10 @@ function footerShortcuts(
 
 function UnavailableAgyModule({
 	active,
-	moduleId,
 	onSubModeChange,
 	onExitToNav,
 	onExitToHeader
 }: {
-	readonly moduleId: string;
 	readonly active: boolean;
 	readonly onSubModeChange: (mode: string) => void;
 	readonly onExitToNav: () => void;
@@ -1071,9 +1069,7 @@ function UnavailableAgyModule({
 		if (event.name === 'escape' || event.name === 'left') onExitToNav();
 		if (event.name === 'up') onExitToHeader();
 	});
-	return (
-		<text fg={colors.warning}>{moduleId === 'prompts' ? 'Antigravity 共享全局规则尚未接入' : 'Antigravity CLI 暂不支持扩展管理'}</text>
-	);
+	return <text fg={colors.warning}>Antigravity CLI 暂不支持扩展管理</text>;
 }
 
 // 右侧内容区路由：八个模块视图
@@ -1114,10 +1110,9 @@ function ModuleContent({
 	readonly onExitToHeader: () => void;
 	readonly syntaxStyle: SyntaxStyle | null;
 }) {
-	if (agentContext === 'agy' && (moduleId === 'prompts' || moduleId === 'extensions')) {
+	if (agentContext === 'agy' && moduleId === 'extensions') {
 		return (
 			<UnavailableAgyModule
-				moduleId={moduleId}
 				active={active}
 				onSubModeChange={onSubModeChange}
 				onExitToNav={onExitToNav}

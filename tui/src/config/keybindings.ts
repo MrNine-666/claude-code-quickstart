@@ -214,13 +214,26 @@ export const PROMPTS_COMMANDS = {
 	EDITOR_CANCEL: 'prompts:editor-cancel', // escape 取消编辑回 view
 	// 滚动（view 展示）
 	PREVIEW_UP: 'prompts:preview-up', // up 滚动
-	PREVIEW_DOWN: 'prompts:preview-down' // down 滚动
+	PREVIEW_DOWN: 'prompts:preview-down', // down 滚动
+	// Antigravity 多文件规则列表
+	LIST_UP: 'prompts:list-up',
+	LIST_DOWN: 'prompts:list-down',
+	SELECT: 'prompts:select', // Enter 打开文件 / 确认新建或删除
+	DELETE: 'prompts:delete' // d 删除选中的单个规则文件（强确认）
 } as const;
 
 export const promptsBindings: Binding[] = commandBindings({
+	[PROMPTS_COMMANDS.ADD]: 'a',
+	[PROMPTS_COMMANDS.EDIT_ENTRY]: 'e',
+	[PROMPTS_COMMANDS.EDITOR_SAVE]: editingShortcutKey('s'),
+	[PROMPTS_COMMANDS.EDITOR_CANCEL]: 'escape',
 	[PROMPTS_COMMANDS.OPEN_FILE]: 'o',
 	[PROMPTS_COMMANDS.PREVIEW_UP]: 'up',
-	[PROMPTS_COMMANDS.PREVIEW_DOWN]: 'down'
+	[PROMPTS_COMMANDS.PREVIEW_DOWN]: 'down',
+	[PROMPTS_COMMANDS.LIST_UP]: 'up',
+	[PROMPTS_COMMANDS.LIST_DOWN]: 'down',
+	[PROMPTS_COMMANDS.SELECT]: 'enter',
+	[PROMPTS_COMMANDS.DELETE]: 'd'
 });
 
 // 配置文件视图 commands（view-first：只读展示 ↔ a/e 编辑 ↔ 普通保存）
