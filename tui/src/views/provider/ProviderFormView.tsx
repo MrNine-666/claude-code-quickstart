@@ -5,6 +5,7 @@ import {toast} from '../../components/toast.js';
 import {FormPanel, firstEditableIndex, nextEditableIndex} from '../../components/form/FormPanel.js';
 import {FormLabel} from '../../components/form/FormLabel.js';
 import {Modal} from '../../components/modal.js';
+import {UnsavedChangesModal} from '../../components/unsaved-changes-modal.js';
 import {ThemedScrollbox} from '../../components/themed-scrollbox.js';
 import {handleTextareaEditKeys, handleTextareaIndentKey} from '../../components/editor/textarea-edit-keys.js';
 import type {FormField} from '../../components/form/field-types.js';
@@ -92,8 +93,6 @@ export type ProviderFormProps<TInput, TValues, TModel extends ProviderFormModelB
 	readonly model: TModel;
 	readonly active: boolean;
 	readonly onCancel: () => void;
-	/** Optional owner-level dirty protection, including invalid raw drafts. */
-	readonly onDraftCancel?: (text: string, values: TValues) => void;
 	readonly onSaved: (message: string, warning?: string) => void;
 	readonly onSubModeChange?: (subMode: string) => void;
 	readonly buildForm: (input: TInput) => TModel;
@@ -188,9 +187,8 @@ function initialModelDiscoveryState(value: unknown): ModelDiscoveryState {
  */
 export function ProviderFormView<TInput, TValues, TModel extends ProviderFormModelBase<TValues> = ProviderFormModelBase<TValues>>({
 	model,
-	active,
+	active: activeProp,
 	onCancel: onCancelProp,
-	onDraftCancel,
 	onSaved,
 	onSubModeChange,
 	buildForm,
@@ -203,6 +201,10 @@ export function ProviderFormView<TInput, TValues, TModel extends ProviderFormMod
 	modelSelectFieldIds = []
 }: ProviderFormProps<TInput, TValues, TModel>) {
 	const formAdapter = adapter;
+	const hasTextEditor = formAdapter.showTextEditor !== false;
+	// 未保存确认弹窗打开时表单整体失活，弹窗独占输入。
+	const [unsaved, setUnsaved] = useState(false);
+	const active = activeProp && !unsaved;
 	const piModelDiscovery = Boolean(onDiscover && onApplyDiscovered && onMatchCandidate);
 	const [fields, setFields] = useState(model.fields);
 	const discoverableModelFieldIds =
@@ -241,8 +243,15 @@ export function ProviderFormView<TInput, TValues, TModel extends ProviderFormMod
 	const [pendingPreset, setPendingPreset] = useState<string | null>(null);
 	const [singleModelFocus, setSingleModelFocus] = useState<string | null>(null);
 	const [singleModelCursor, setSingleModelCursor] = useState(0);
-	const onCancel = (): void => (onDraftCancel ? onDraftCancel(textareaRef.current?.plainText ?? text, baseValues) : onCancelProp());
-	const hasTextEditor = formAdapter.showTextEditor !== false;
+	// 草稿指纹：字段值、编辑区原文（含无效草稿）与 Pi 已选模型；与打开时一致才直接返回。
+	const draftFingerprint = (): string =>
+		JSON.stringify([values, hasTextEditor ? (textareaRef.current?.plainText ?? text) : '', [...piSelection.selected].sort()]);
+	const initialDraft = useRef<string | null>(null);
+	if (initialDraft.current === null) initialDraft.current = draftFingerprint();
+	const onCancel = (): void => {
+		if (draftFingerprint() === initialDraft.current) onCancelProp();
+		else setUnsaved(true);
+	};
 	const filteredCandidates = filterModelCandidates(discovery.candidates, discovery.manualValue);
 	const selectedModel = discovery.candidates[discovery.cursor];
 	const filteredCursor = selectedModel ? Math.max(0, filteredCandidates.indexOf(selectedModel)) : 0;
@@ -259,6 +268,9 @@ export function ProviderFormView<TInput, TValues, TModel extends ProviderFormMod
 		fieldId ? filterModelCandidates(discovery.candidates, values[fieldId] ?? '') : [];
 	const focusedSingleModelCandidates = singleModelCandidatesFor(singleModelFocus);
 
+	useEffect(() => {
+		if (activeProp && unsaved) onSubModeChange?.('unsaved-confirm');
+	}, [activeProp, unsaved, onSubModeChange]);
 	useEffect(() => {
 		if (!active || !onSubModeChange) return;
 		const subMode =
@@ -1275,6 +1287,17 @@ export function ProviderFormView<TInput, TValues, TModel extends ProviderFormMod
 					{`即将用「${pendingPresetLabel}」预设覆盖当前请求头。`}
 				</text>
 			</Modal>
+			{activeProp && unsaved ? (
+				<UnsavedChangesModal
+					onSave={() => {
+						// 失败时关闭弹窗，让表单内的错误与 toast 可见。
+						setUnsaved(false);
+						handleSubmit();
+					}}
+					onDiscard={onCancelProp}
+					onCancel={() => setUnsaved(false)}
+				/>
+			) : null}
 		</box>
 	);
 }

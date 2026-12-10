@@ -1,6 +1,7 @@
 import React from 'react';
 import {TextAttributes} from '@opentui/core';
 import {colors, PRIMARY} from '../theme/index.js';
+import {upperizeKey, type Shortcut} from './shortcut-bar.js';
 
 export type ModalTone = 'default' | 'warning' | 'danger';
 
@@ -8,6 +9,8 @@ export type ModalProps = {
 	readonly active: boolean;
 	readonly title: string;
 	readonly hint?: string;
+	/** 从 shortcut registry 派生的底部快捷键；与 hint 二选一。 */
+	readonly shortcuts?: readonly Shortcut[];
 	readonly tone?: ModalTone;
 	readonly width?: number;
 	readonly height?: number;
@@ -15,7 +18,7 @@ export type ModalProps = {
 };
 
 const DEFAULT_MODAL_WIDTH = 40;
-export function Modal({active, title, hint, tone = 'default', width = DEFAULT_MODAL_WIDTH, height, children}: ModalProps) {
+export function Modal({active, title, hint, shortcuts, tone = 'default', width = DEFAULT_MODAL_WIDTH, height, children}: ModalProps) {
 	if (!active) {
 		return null;
 	}
@@ -48,7 +51,11 @@ export function Modal({active, title, hint, tone = 'default', width = DEFAULT_MO
 				<box marginTop={1} flexDirection="column" flexGrow={1} minHeight={0}>
 					{children}
 				</box>
-				{hint ? (
+				{shortcuts ? (
+					<box marginTop={1} flexShrink={0} width="100%">
+						<ModalShortcuts shortcuts={shortcuts} />
+					</box>
+				) : hint ? (
 					<box marginTop={1} flexShrink={0} width="100%">
 						<ModalHint hint={hint} />
 					</box>
@@ -79,6 +86,26 @@ function ModalHint({hint}: {readonly hint: string}) {
 							</span>
 						);
 					})}
+				</text>
+			))}
+		</box>
+	);
+}
+
+function ModalShortcuts({shortcuts}: {readonly shortcuts: readonly Shortcut[]}) {
+	return (
+		<box flexDirection="row" flexWrap="wrap" width="100%" justifyContent="flex-end">
+			{shortcuts.map((shortcut, index) => (
+				<text
+					key={shortcut.label}
+					marginLeft={index === 0 ? 0 : 2}
+					selectionBg={colors.selectionBg}
+					selectionFg={colors.selectionFg}
+				>
+					<span fg={PRIMARY} attributes={TextAttributes.BOLD}>
+						{upperizeKey(shortcut.key)}
+					</span>
+					<span fg={colors.muted}>{` ${shortcut.label}`}</span>
 				</text>
 			))}
 		</box>

@@ -1,7 +1,6 @@
-import {useEffect, useState} from 'react';
+import {useState} from 'react';
 import {useKeyboard} from '@opentui/react';
-import {ErrorPanel, toast} from '../../components/index.js';
-import {UnsavedChangesModal} from '../../components/unsaved-changes-modal.js';
+import {ErrorPanel} from '../../components/index.js';
 import {ProviderFormView} from './ProviderFormView.js';
 import type {ProviderFormAdapter, ProviderFormModelBase} from '../../types/provider-form-adapter.js';
 import type {FormField} from '../../components/form/field-types.js';
@@ -114,10 +113,6 @@ export function AgyProviderFormView({active, profileKey, environment, onSubModeC
 			})
 		};
 	});
-	const [pending, setPending] = useState<{text: string; values: Values} | null>(null);
-	useEffect(() => {
-		if (active) onSubModeChange?.(pending ? 'unsaved-confirm' : 'form');
-	}, [active, onSubModeChange, pending]);
 	useKeyboard(event => {
 		if (active && !loaded.ok && event.name === 'escape') onCancel();
 	});
@@ -129,37 +124,16 @@ export function AgyProviderFormView({active, profileKey, environment, onSubModeC
 			environment
 		});
 	return (
-		<>
-			<ProviderFormView
-				model={model}
-				active={active && !pending}
-				adapter={adapter}
-				buildForm={buildForm}
-				validate={() => []}
-				save={save}
-				onCancel={onCancel}
-				onSaved={onSaved}
-				onDraftCancel={(text, values) => {
-					if (text === textOf(model.values) && JSON.stringify(values) === JSON.stringify(model.values)) onCancel();
-					else setPending({text, values});
-				}}
-			/>
-			{pending ? (
-				<UnsavedChangesModal
-					onSave={() => {
-						const parsed = adapter.parseText(pending.values, pending.text);
-						if (!parsed.ok) {
-							toast.error(parsed.error);
-							return;
-						}
-						const saved = save({mode: model.mode, values: parsed.values}, parsed.values);
-						if (saved.ok) onSaved('供应商已保存', saved.warning);
-						else toast.error(saved.error);
-					}}
-					onDiscard={onCancel}
-					onCancel={() => setPending(null)}
-				/>
-			) : null}
-		</>
+		<ProviderFormView
+			model={model}
+			active={active}
+			adapter={adapter}
+			buildForm={buildForm}
+			validate={() => []}
+			save={save}
+			onCancel={onCancel}
+			onSaved={onSaved}
+			onSubModeChange={onSubModeChange}
+		/>
 	);
 }

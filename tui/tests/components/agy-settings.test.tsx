@@ -71,9 +71,7 @@ test('真实供应商控件对齐空列表、新增、激活与编辑草稿保�
 		expect(setup.captureCharFrame()).toContain('未保存');
 		await pressEscape(setup); // cancel leave
 		await pressEscape(setup); // ask again
-		await down(); // discard
-		await act(async () => setup.mockInput.pressEnter());
-		await settle(setup);
+		await key('d'); // discard
 		expect(service.loadAgyProviderProfile('acme')).toMatchObject({ok: true, data: {model: 'Model A'}});
 		await key('e');
 		await down();
@@ -89,9 +87,7 @@ test('真实供应商控件对齐空列表、新增、激活与编辑草稿保�
 		await type('!');
 		await pressEscape(setup);
 		expect(setup.captureCharFrame()).toContain('未保存');
-		await down();
-		await act(async () => setup.mockInput.pressEnter());
-		await settle(setup);
+		await key('d');
 		expect(environment.read().GEMINI_API_KEY).toBe('UI-KEY-NEVER-SHOW');
 		await key('d');
 		expect(setup.captureCharFrame()).toContain('禁止删除活跃供应商');

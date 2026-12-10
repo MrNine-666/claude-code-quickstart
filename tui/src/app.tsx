@@ -440,7 +440,8 @@ export default function App({initialThemeMode, onExit}: AppProps) {
 			busyOverlay !== null ||
 			updateDialogOpen ||
 			viewSubMode === 'unsaved-confirm' ||
-			viewSubMode === 'form-agy' ||
+			// 表单有草稿保护：全局 q 不能绕过未保存确认。
+			viewSubMode.startsWith('form') ||
 			viewSubMode === 'edit-agy'
 		) {
 			return;

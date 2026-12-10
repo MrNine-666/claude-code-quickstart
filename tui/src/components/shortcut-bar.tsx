@@ -1,7 +1,7 @@
 import React from 'react';
-import { TextAttributes } from '@opentui/core';
-import { displayWidth } from '../core/text-utils.js';
-import { colors } from '../theme/index.js';
+import {TextAttributes} from '@opentui/core';
+import {displayWidth} from '../core/text-utils.js';
+import {colors} from '../theme/index.js';
 
 export type Shortcut = {
 	readonly key: string;
@@ -21,7 +21,7 @@ const SHORTCUT_ITEM_GAP = 2;
 
 // footer 快捷键字母大写化：仅单字母 token 转大写（a→A、s→S），修饰键名（Ctrl/Shift/Meta/Super）、
 // 方向/功能键名（↑↓←→ Enter Esc Tab Space）保持不变。按「/」拆等价键、「+」拆修饰组合后逐 token 处理。
-function upperizeKey(key: string): string {
+export function upperizeKey(key: string): string {
 	return key
 		.split('/')
 		.map(variant =>
@@ -71,13 +71,15 @@ export function shortcutBarRows(shortcuts: readonly Shortcut[], width: number | 
 	return rows;
 }
 
-export function ShortcutBar({ shortcuts, width }: ShortcutBarProps) {
+export function ShortcutBar({shortcuts, width}: ShortcutBarProps) {
 	const items = displayShortcuts(shortcuts);
 	return (
 		<box flexDirection="row" flexWrap="wrap" width={width} flexShrink={0}>
-			{items.map((shortcut) => (
+			{items.map(shortcut => (
 				<box key={`${shortcut.key}-${shortcut.label}`} flexDirection="row" marginRight={SHORTCUT_ITEM_GAP}>
-					<text fg={colors.primary} attributes={TextAttributes.BOLD}>{shortcut.displayKey}</text>
+					<text fg={colors.primary} attributes={TextAttributes.BOLD}>
+						{shortcut.displayKey}
+					</text>
 					<text fg={colors.muted}> {shortcut.label}</text>
 				</box>
 			))}

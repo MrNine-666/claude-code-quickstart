@@ -1,6 +1,7 @@
 import {useCallback, useEffect, useMemo, useReducer, useRef, useState} from 'react';
 import {useKeyboard} from '@opentui/react';
-import {Modal, toast, type BusyOverlayState} from '../../components/index.js';
+import {toast, type BusyOverlayState} from '../../components/index.js';
+import {UnsavedChangesModal} from '../../components/unsaved-changes-modal.js';
 import {readCcqSystemSettings, writeCcqSystemSettings, type CcqSystemSettings} from '../../core/system-settings.js';
 import {piPackageOutcomeMessage} from '../../core/config-transfer-pi-packages.js';
 import {defaultManualExportPath} from '../../core/native-file-dialog.js';
@@ -93,7 +94,7 @@ export function SystemSettingsView({
 	const abortRef = useRef<AbortController | null>(null);
 	const toastedRef = useRef<unknown>(null);
 
-	const subMode = discardConfirm ? 'discard-confirm' : importResult ? 'import-result' : systemSettingsSubMode(state);
+	const subMode = discardConfirm ? 'unsaved-confirm' : importResult ? 'import-result' : systemSettingsSubMode(state);
 	useEffect(() => {
 		if (active) onSubModeChange?.(subMode);
 	}, [active, onSubModeChange, subMode]);
@@ -197,17 +198,18 @@ export function SystemSettingsView({
 		lastPageFeedback.current = message;
 	}, [active, state]);
 
-	const savePreferences = useCallback((): void => {
-		if (state.mode !== 'page' || state.exportModal || state.importModal) return;
+	const savePreferences = useCallback((): boolean => {
+		if (state.mode !== 'page' || state.exportModal || state.importModal) return false;
 		const next = {autoUpdate: draftAutoUpdate, backupEncryption: state.encryption, backupPassword: state.password};
 		const written = settingsStore.save(next);
 		if (!written.ok) {
 			toast.error(written.error);
-			return;
+			return false;
 		}
 		setSavedSettings(next);
 		onAutoUpdateChange?.(next.autoUpdate);
 		toast.success('系统设置已保存');
+		return true;
 	}, [draftAutoUpdate, onAutoUpdateChange, settingsStore, state]);
 
 	// Ctrl+O：先采集内容摘要，再打开导出明细弹窗；勾选与确认都在弹窗内完成。
@@ -289,22 +291,8 @@ export function SystemSettingsView({
 			return;
 		}
 
-		if (discardConfirm) {
-			keyEvent.preventDefault?.();
-			const key = keyEvent.name.toLowerCase();
-			if (key === 'escape') setDiscardConfirm(false);
-			else if (key === 'enter' || key === 'return') {
-				setDiscardConfirm(false);
-				setDraftAutoUpdate(savedSettings.autoUpdate);
-				dispatch({
-					type: 'load-backup-preferences',
-					encryption: savedSettings.backupEncryption,
-					password: savedSettings.backupPassword
-				});
-				onExitToNav();
-			}
-			return;
-		}
+		// UnsavedChangesModal 独占输入。
+		if (discardConfirm) return;
 
 		if (importResult) {
 			keyEvent.preventDefault?.();
@@ -409,9 +397,26 @@ export function SystemSettingsView({
 					cursor={importResult.cursor}
 				/>
 			) : null}
-			<Modal active={discardConfirm} title="放弃未保存的系统设置？" hint="Enter 放弃修改  Esc 继续编辑" tone="warning">
-				<text>自动更新、加密选项和密码的修改尚未保存。</text>
-			</Modal>
+			{active && discardConfirm ? (
+				<UnsavedChangesModal
+					message="自动更新、加密选项或密码有未保存的修改，是否保存后返回？"
+					onSave={() => {
+						setDiscardConfirm(false);
+						if (savePreferences()) onExitToNav();
+					}}
+					onDiscard={() => {
+						setDiscardConfirm(false);
+						setDraftAutoUpdate(savedSettings.autoUpdate);
+						dispatch({
+							type: 'load-backup-preferences',
+							encryption: savedSettings.backupEncryption,
+							password: savedSettings.backupPassword
+						});
+						onExitToNav();
+					}}
+					onCancel={() => setDiscardConfirm(false)}
+				/>
+			) : null}
 		</box>
 	);
 }

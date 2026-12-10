@@ -99,15 +99,18 @@ export function updateButtonShortcuts(): readonly Shortcut[] {
 	]);
 }
 
+/** 未保存编辑确认的三个动作；弹窗底部与 App footer 共用。 */
+export function unsavedShortcuts(): readonly Shortcut[] {
+	return buildShortcuts([
+		{command: UNSAVED_COMMANDS.SAVE, label: '保存并返回'},
+		{command: UNSAVED_COMMANDS.DISCARD, label: '放弃修改'},
+		{command: UNSAVED_COMMANDS.CANCEL, label: '继续编辑'}
+	]);
+}
+
 // 右侧视图：按菜单 + 子模式解析。subMode 为空时给出该视图的默认（list/grid）快捷键。
 export function viewShortcuts(menuId: ManageModuleId, subMode: ViewSubMode): readonly Shortcut[] {
-	if (subMode === 'unsaved-confirm')
-		return buildShortcuts([
-			{command: UNSAVED_COMMANDS.UP, label: '选择'},
-			{command: UNSAVED_COMMANDS.DOWN, label: '选择'},
-			{command: UNSAVED_COMMANDS.CONFIRM, label: '确认'},
-			{command: UNSAVED_COMMANDS.CANCEL, label: '继续编辑'}
-		]);
+	if (subMode === 'unsaved-confirm') return unsavedShortcuts();
 	switch (menuId) {
 		case 'provider':
 			return providerShortcuts(subMode);
@@ -131,12 +134,6 @@ export function viewShortcuts(menuId: ManageModuleId, subMode: ViewSubMode): rea
 }
 
 function systemSettingsShortcuts(subMode: ViewSubMode): readonly Shortcut[] {
-	if (subMode === 'discard-confirm') {
-		return manualShortcuts([
-			{key: 'Enter', label: '放弃修改'},
-			{key: 'Esc', label: '继续编辑'}
-		]);
-	}
 	if (subMode === 'import-result') {
 		return manualShortcuts([
 			{key: '↑/↓', label: '滚动'},

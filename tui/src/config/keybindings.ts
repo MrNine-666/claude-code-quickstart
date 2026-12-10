@@ -48,11 +48,11 @@ export const headerBindings: Binding[] = commandBindings({
 // ------------------------------------------------------------
 // 视图通用 commands（所有视图共享）
 // ------------------------------------------------------------
-export const UNSAVED_COMMANDS = {UP: 'unsaved:up', DOWN: 'unsaved:down', CONFIRM: 'unsaved:confirm', CANCEL: 'unsaved:cancel'} as const;
+// 未保存编辑确认：所有表单共用；刚按 Esc 弹出，再按 Esc 回到编辑，放弃需专门按 D。
+export const UNSAVED_COMMANDS = {SAVE: 'unsaved:save', DISCARD: 'unsaved:discard', CANCEL: 'unsaved:cancel'} as const;
 export const unsavedBindings: Binding[] = commandBindings({
-	[UNSAVED_COMMANDS.UP]: 'up',
-	[UNSAVED_COMMANDS.DOWN]: 'down',
-	[UNSAVED_COMMANDS.CONFIRM]: 'enter',
+	[UNSAVED_COMMANDS.SAVE]: 'enter',
+	[UNSAVED_COMMANDS.DISCARD]: 'd',
 	[UNSAVED_COMMANDS.CANCEL]: 'escape'
 });
 

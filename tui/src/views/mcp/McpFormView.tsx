@@ -6,6 +6,7 @@ import {handleTextareaEditKeys, handleTextareaIndentKey} from '../../components/
 import type {FormField} from '../../components/form/field-types.js';
 import {borderColors, colors} from '../../theme/index.js';
 import {toast} from '../../components/toast.js';
+import {UnsavedChangesModal} from '../../components/unsaved-changes-modal.js';
 import type {McpFormModel, McpFormSubmitInput, McpViewActionResult} from './mcp-view-actions.js';
 
 // McpFormView：MCP 表单屏（配置即真源范式，复用 FormPanel 与供应商表单同构）
@@ -28,9 +29,21 @@ export type McpFormViewProps = {
 	readonly onSubmit: (input: McpFormSubmitInput) => McpViewActionResult;
 	readonly onSaved: (message: string) => void;
 	readonly onCancel: () => void;
+	readonly onSubModeChange?: (subMode: string) => void;
 };
 
-export function McpFormView({model, active, validateJson, onSubmit, onSaved, onCancel}: McpFormViewProps) {
+export function McpFormView({
+	model,
+	active: activeProp,
+	validateJson,
+	onSubmit,
+	onSaved,
+	onCancel: onCancelProp,
+	onSubModeChange
+}: McpFormViewProps) {
+	// 未保存确认弹窗打开时表单失活，弹窗独占输入。
+	const [unsaved, setUnsaved] = useState(false);
+	const active = activeProp && !unsaved;
 	const {mode, serverId, initialJson} = model;
 	// 模板选项：自定义（空白）+ 内置 MCP 列表。useRef 固定一次构造，避免重渲染重建。
 	const templateOptions = useRef([
@@ -57,6 +70,16 @@ export function McpFormView({model, active, validateJson, onSubmit, onSaved, onC
 	const [errors, setErrors] = useState<string[]>([]);
 	const textareaRef = useRef<TextareaRenderable>(null);
 	const renderer = useRenderer();
+	const draftFingerprint = (): string => JSON.stringify([templateId, serverIdText, textareaRef.current?.plainText ?? jsonText]);
+	const initialDraft = useRef<string | null>(null);
+	if (initialDraft.current === null) initialDraft.current = draftFingerprint();
+	const onCancel = (): void => {
+		if (draftFingerprint() === initialDraft.current) onCancelProp();
+		else setUnsaved(true);
+	};
+	useEffect(() => {
+		if (activeProp) onSubModeChange?.(unsaved ? 'unsaved-confirm' : 'form');
+	}, [activeProp, unsaved, onSubModeChange]);
 
 	// values 实时值（FormPanel 按 field.id 取，缺省回落 field.value）。
 	const values: Record<string, string> = isAdd ? {template: templateId, id: serverIdText} : {};
@@ -270,6 +293,16 @@ export function McpFormView({model, active, validateJson, onSubmit, onSaved, onC
 				<box marginTop={1} flexShrink={0}>
 					<text fg={colors.danger}>{errors.join('；')}</text>
 				</box>
+			) : null}
+			{activeProp && unsaved ? (
+				<UnsavedChangesModal
+					onSave={() => {
+						setUnsaved(false);
+						handleSubmit();
+					}}
+					onDiscard={onCancelProp}
+					onCancel={() => setUnsaved(false)}
+				/>
 			) : null}
 		</box>
 	);

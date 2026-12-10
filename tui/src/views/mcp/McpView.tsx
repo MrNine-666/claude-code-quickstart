@@ -92,6 +92,7 @@ export default function McpView({active, onSubModeChange, onExitToNav}: McpViewP
 				validateJson={validateMcpJsonAction}
 				onSubmit={submitMcpFormAction}
 				onCancel={returnToList}
+				onSubModeChange={onSubModeChange}
 				onSaved={message => {
 					refresh();
 					toast.success(message);
