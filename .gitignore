@@ -4,6 +4,14 @@
 .codex/
 .pi/
 .trellis/
+AGENTS.md
+
+# ─── Matt skills 本地文档与任务产物 ───
+/.scratch/
+/GLOSSARY.md
+/GLOSSARY-MAP.md
+/docs/agents/
+/docs/adr/
 
 # ─── main/dist 人工脚本；二进制、gzip 和临时产物继续忽略 ───
 /dist/*
