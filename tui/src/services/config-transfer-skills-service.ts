@@ -12,11 +12,12 @@ import {
 	type SkillsImportPlanOptions
 } from '../core/config-transfer-skills.js';
 import {patchSkillLock, resolveSkillLockPath, saveSkillLock} from '../core/skills-lock-metadata.js';
-import {readSkillManifest, type SkillAgentTargets, skillStoragePaths} from '../core/skills-storage.js';
+import {agySkillPath, readSkillManifest, type SkillAgentTargets, skillStoragePaths} from '../core/skills-storage.js';
 
 // Skills 导入分类事务 seam：完全离线，只使用包内内容，绝不调用 skills add/update 或联网。
 // 包内 Skill 先写入系统 temp staging 并验证，再精确替换 `<root>/<name>`（不残留包中已删除的旧文件）：
-// Codex / Pi = `.agents` 实体，Claude-only = `.claude` 实体，shared = `.agents` 实体 + `.claude` 投影。
+// Codex / Pi = `.agents` 实体，Claude-only = `.claude` 实体，shared = `.agents` 实体 + `.claude` 投影；
+// Antigravity = `.gemini/config/skills` 独立实体（旧链接只解除链接本身，不写其他根）。
 // 来源按名称补丁官方 lock。包中未出现的本机 Skill 与 lock 条目永不触碰；分类快照/回滚由 config-transfer-plan 负责。
 
 export type ImportSkillsOptions = SkillsImportPlanOptions & {
@@ -83,9 +84,10 @@ function overlaps(parent: string, child: string): boolean {
 /** 先在 staging 验证包内 Skill（SKILL.md、内部链接不逃逸），再精确替换目标并按需建立共享投影。 */
 async function restoreSkill(skill: ExportedSkill, targets: SkillAgentTargets, options: ImportSkillsOptions): Promise<TransferResult<void>> {
 	const {claudePath, canonicalPath} = skillStoragePaths(skill.name, options);
+	const agyPath = agySkillPath(skill.name, options);
 	const stagingParent = options.tempDir ?? tmpdir();
-	if ([claudePath, canonicalPath].some(path => overlaps(path, stagingParent) || overlaps(stagingParent, path))) {
-		return transferFail('validation', 'Skill 导入临时目录不得与 Claude/Codex 安装树重叠');
+	if ([claudePath, canonicalPath, agyPath].some(path => overlaps(path, stagingParent) || overlaps(stagingParent, path))) {
+		return transferFail('validation', 'Skill 导入临时目录不得与 Skills 安装树重叠');
 	}
 
 	mkdirSync(stagingParent, {recursive: true});
@@ -103,7 +105,7 @@ async function restoreSkill(skill: ExportedSkill, targets: SkillAgentTargets, op
 		rmSync(staging, {recursive: true, force: true});
 	}
 
-	const entity = targets.cx ? canonicalPath : claudePath;
+	const entity = targets.agy ? agyPath : targets.cx ? canonicalPath : claudePath;
 	try {
 		removeExact(entity);
 		mkdirSync(dirname(entity), {recursive: true});

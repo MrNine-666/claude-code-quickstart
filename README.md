@@ -19,7 +19,7 @@ Windows / macOS / Linux 上的 CLI Agent 环境安装器 + 管理控制台，支
 ## 它能做什么
 
 - **装环境一条命令**：Windows 走 PowerShell，macOS 走 Homebrew / zsh，Linux 走发行版包管理器 / Bash，自动装好 Node.js 和 Git；已经装好的自动跳过，重复执行也不会出错
-- **四个设置上下文**：顶部 Header 切换 Claude Code / Codex / Pi / Antigravity CLI；Antigravity 已接入供应商、通用设置、App/CLI 共用的全局规则、MCP 及对应迁移，以及 Skills 安装目标与生命周期（Skills 离线迁移尚未接入）
+- **四个设置上下文**：顶部 Header 切换 Claude Code / Codex / Pi / Antigravity CLI；Antigravity 已接入供应商、通用设置、App/CLI 共用的全局规则、MCP 及对应迁移，以及 Skills 安装目标、生命周期与离线迁移
 - **换供应商不碰其它配置**：每个供应商单独一份，切换或设默认只改供应商相关的东西，语言、权限等设置原样保留
 - **模型信息自动填**：从上游拉出模型列表，再自动补上上下文窗口、输出上限、价格、思考等级
 - **中转不认 Pi 就伪装**：内置 Claude Code / Codex CLI / Gemini CLI 请求头预设，选一下就能以对应客户端身份请求

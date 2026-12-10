@@ -111,9 +111,10 @@ export const TRANSFER_CATEGORY_REGISTRY: readonly TransferCategoryDefinition[] =
 	{tool: 'cx', category: 'mcp', label: 'MCP', phase: 'mcp'},
 	{tool: 'pi', category: 'mcp', label: 'MCP', phase: 'mcp'},
 	{tool: 'agy', category: 'mcp', label: 'MCP', phase: 'mcp'},
-	// 先写 `~/.agents/skills` canonical，再写 Claude Code 投影。
+	// 先写 `~/.agents/skills` canonical，再写 Claude Code 投影；Antigravity 只写自身独立副本。
 	{tool: 'ccq', category: 'skills', label: 'Skills', phase: 'skills'},
 	{tool: 'cc', category: 'skills', label: 'Skills', phase: 'skills'},
+	{tool: 'agy', category: 'skills', label: 'Skills', phase: 'skills'},
 	{tool: 'pi', category: 'extensions', label: 'Extensions', phase: 'extensions'}
 ];
 

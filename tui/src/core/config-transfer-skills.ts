@@ -33,15 +33,16 @@ import {
 
 // Skills 导入导出 seam：离线采集单个 Skills 根的实际内容。
 //
-// `ccq:skills` 对应 `~/.agents/skills`（Codex / Pi 共用 canonical），`cc:skills` 对应 `~/.claude/skills`；
-// 两个分类各自独立快照，互不删除对方一侧。内容源先经 createSkillSnapshot 验证（SKILL.md frontmatter、
+// `ccq:skills` 对应 `~/.agents/skills`（Codex / Pi 共用 canonical），`cc:skills` 对应 `~/.claude/skills`，
+// `agy:skills` 对应 `~/.gemini/config/skills`（Antigravity App/CLI 共用，独立副本，不参与 shared 投影）；
+// 各分类独立快照，互不删除其他根。官方 lock 按名称跨根共享，来源归属按全部根校验。内容源先经 createSkillSnapshot 验证（SKILL.md frontmatter、
 // 内部链接不逃逸、清单一致），根 projection symlink 先 realpath 解析到实体目录再快照。
 // 包内路径统一为 root `agents` + `<name>/<相对路径>`，物化落点由 section `root` 决定，
 // 导入由 services/config-transfer-skills-service.ts 离线直接恢复内容与拓扑，并按名称补丁官方 lock（不调用 skills add）。
 // schema 2 起每个条目显式携带 tracking：官方 global lock v3 匹配条目原样导出，或 null（只恢复内容）。
 // shortcut: shared Skill 两个分类都选时内容在包内存两份；包体积成为问题时再做跨分类去重。
 
-export const SKILLS_ROOTS = ['agents', 'claude'] as const;
+export const SKILLS_ROOTS = ['agents', 'claude', 'agy'] as const;
 export type SkillsRoot = (typeof SKILLS_ROOTS)[number];
 
 export const SKILLS_SECTION_SCHEMA = 2;
@@ -87,8 +88,10 @@ export type SkillsImportPlan = {
 export type SkillsImportPlanOptions = SkillStorageOptions & {
 	/** 官方 lock 路径；transfer 编排解析一次后在 preview/snapshot/apply/postflight 复用。 */
 	readonly lockPath?: string;
-	/** 同批将执行的另一个 Skills 分类原始数据；同名来源提案不一致时阻断。 */
-	readonly peer?: unknown;
+	/** 同批将执行的其他 Skills 分类原始数据；同名来源提案不一致时阻断。 */
+	readonly peers?: readonly unknown[];
+	/** 分类对应的唯一根；包内 root 不符时拒绝，避免一个分类写入未选择的根。 */
+	readonly root?: SkillsRoot;
 };
 
 export type SkillsSnapshotOptions = SkillStorageOptions & {
@@ -97,14 +100,19 @@ export type SkillsSnapshotOptions = SkillStorageOptions & {
 	readonly lockPath?: string;
 };
 
-const ROOT_LABELS: Readonly<Record<SkillsRoot, string>> = {agents: 'Codex / Pi', claude: 'Claude Code'};
+const ROOT_LABELS: Readonly<Record<SkillsRoot, string>> = {agents: 'Codex / Pi', claude: 'Claude Code', agy: 'Antigravity'};
 
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function skillsRootDir(homeDir: string, root: SkillsRoot): string {
+	if (root === 'agy') return join(homeDir, '.gemini', 'config', 'skills');
 	return root === 'agents' ? join(homeDir, '.agents', 'skills') : join(homeDir, '.claude', 'skills');
+}
+
+function otherRoots(root: SkillsRoot): readonly SkillsRoot[] {
+	return SKILLS_ROOTS.filter(other => other !== root);
 }
 
 function manifestDigest(manifest: readonly string[]): string {
@@ -175,7 +183,6 @@ function trackingOf(
 export async function snapshotSkillsSection(options: SkillsSnapshotOptions): Promise<TransferResult<SkillsSection>> {
 	const homeDir = options.homeDir ?? resolveHome();
 	const dir = skillsRootDir(homeDir, options.root);
-	const otherDir = skillsRootDir(homeDir, options.root === 'agents' ? 'claude' : 'agents');
 	const label = ROOT_LABELS[options.root];
 	const warnings: string[] = [];
 	const collectedSkills: CollectedSkill[] = [];
@@ -245,12 +252,15 @@ export async function snapshotSkillsSection(options: SkillsSnapshotOptions): Pro
 			}
 
 			warnings.push(...collected.data.warnings);
-			const other = await readLocalSkillFact(join(otherDir, name), name, options);
-			const otherRootConflict =
-				other.state === 'invalid' ||
-				(other.state === 'valid' &&
-					other.realPath !== realPath &&
-					JSON.stringify(other.manifest) !== JSON.stringify(localFileManifest(snapshot.manifest)));
+			let otherRootConflict = false;
+			for (const otherRoot of otherRoots(options.root)) {
+				const other = await readLocalSkillFact(join(skillsRootDir(homeDir, otherRoot), name), name, options);
+				otherRootConflict ||=
+					other.state === 'invalid' ||
+					(other.state === 'valid' &&
+						other.realPath !== realPath &&
+						JSON.stringify(other.manifest) !== JSON.stringify(localFileManifest(snapshot.manifest)));
+			}
 			collectedSkills.push({
 				id: `${name}#${manifestDigest(snapshot.manifest)}`,
 				name,
@@ -438,9 +448,10 @@ function anyLinked(paths: readonly string[]): boolean {
 /**
  * 导入预览：只读取本机事实，零写盘，不返回任何内容或凭据。
  * unchanged = 本侧内容一致且官方 lock 中该名称的来源记录与包一致（tracking:null/旧包 = 不应有记录）。
- * 另一侧不存在 -> 仅本侧；另一侧已链接到同一 canonical 或内容与包相同 -> shared；
- * 另一侧内容不同 -> 仅本侧独立恢复，绝不删除或覆盖另一侧；但若需改写按名称共享的来源记录，且另一侧
- * 不在同批 peer 中（其来源不由本包决定）-> blocked。
+ * Codex/Pi 与 Claude Code：另一侧不存在 -> 仅本侧；另一侧已链接到同一 canonical 或内容与包相同 -> shared。
+ * Antigravity 始终只写本根独立副本，不建立投影。
+ * 其他根内容不同 -> 仅本侧独立恢复，绝不删除或覆盖它们；但若会拆散/经链接改写其他根，或需改写按名称共享的
+ * 来源记录而该根不在同批 peers 中（其来源不由本包决定）-> blocked。
  */
 export async function planSkillsImport(data: unknown, options: SkillsImportPlanOptions = {}): Promise<TransferResult<SkillsImportPlan>> {
 	const parsed = parseSkillsSection(data);
@@ -450,10 +461,15 @@ export async function planSkillsImport(data: unknown, options: SkillsImportPlanO
 
 	const homeDir = options.homeDir ?? resolveHome();
 	const root = parsed.data.root;
-	const otherRoot: SkillsRoot = root === 'agents' ? 'claude' : 'agents';
+	if (options.root && options.root !== root) {
+		return transferFail('validation', 'Skills 分类内容与所选目标不符');
+	}
+
 	const label = ROOT_LABELS[root];
 	const lockPath = options.lockPath ?? resolveSkillLockPath({homeDir});
-	if (anyLinked([skillsRootDir(homeDir, 'agents'), skillsRootDir(homeDir, 'claude'), dirname(lockPath)])) {
+	// 只校验本分类会写入的根：Codex/Pi 与 Claude Code 可互建投影，Antigravity 只写自身。
+	const writtenRoots: readonly SkillsRoot[] = root === 'agy' ? ['agy'] : ['agents', 'claude'];
+	if (anyLinked([...writtenRoots.map(written => skillsRootDir(homeDir, written)), dirname(lockPath)])) {
 		return transferFail('conflict', 'Skills 目录或官方来源记录目录是链接，无法保证导入可回滚');
 	}
 
@@ -463,10 +479,14 @@ export async function planSkillsImport(data: unknown, options: SkillsImportPlanO
 	}
 
 	const lock = lockRead.data;
-	const peerSection = options.peer === undefined ? undefined : parseSkillsSection(options.peer);
-	const peer = new Map(
-		peerSection?.ok && peerSection.data.root !== root ? peerSection.data.skills.map(skill => [skill.name, skill.tracking]) : []
-	);
+	// 同批其他根的同名来源提案：root -> name -> tracking。
+	const peers = new Map<SkillsRoot, Map<string, SkillTracking | null>>();
+	for (const raw of options.peers ?? []) {
+		const peer = parseSkillsSection(raw);
+		if (peer.ok && peer.data.root !== root) {
+			peers.set(peer.data.root, new Map(peer.data.skills.map(skill => [skill.name, skill.tracking])));
+		}
+	}
 	const items: SkillImportPlanItem[] = [];
 
 	for (const skill of parsed.data.skills) {
@@ -478,7 +498,7 @@ export async function planSkillsImport(data: unknown, options: SkillsImportPlanO
 			continue;
 		}
 
-		if (peer.has(skill.name) && !isDeepStrictEqual(peer.get(skill.name), skill.tracking)) {
+		if ([...peers.values()].some(peer => peer.has(skill.name) && !isDeepStrictEqual(peer.get(skill.name), skill.tracking))) {
 			items.push({...base, state: 'blocked', reason: `两个 Skills 分类中同名 Skill 的来源记录不一致：${skill.name}`});
 			continue;
 		}
@@ -499,25 +519,43 @@ export async function planSkillsImport(data: unknown, options: SkillsImportPlanO
 			continue;
 		}
 
-		const other = await readLocalSkillFact(join(skillsRootDir(homeDir, otherRoot), skill.name), skill.name, options);
-		if (other.state === 'invalid') {
-			items.push({...base, state: 'blocked', reason: `${ROOT_LABELS[otherRoot]} 中同名 Skill 损坏或无法验证：${skill.name}`});
+		let reason: string | undefined;
+		let pairShared = false;
+		for (const otherRoot of otherRoots(root)) {
+			const other = await readLocalSkillFact(join(skillsRootDir(homeDir, otherRoot), skill.name), skill.name, options);
+			if (other.state === 'invalid') {
+				reason = `${ROOT_LABELS[otherRoot]} 中同名 Skill 损坏或无法验证：${skill.name}`;
+				break;
+			}
+
+			if (other.state === 'missing') continue;
+			// `.claude` 投影指向本侧 canonical 时随 canonical 一起更新，不算冲突；Antigravity 链接不属于可随动的投影。
+			const linked = local.state === 'valid' && other.realPath === local.realPath;
+			const sameContent = JSON.stringify(other.manifest) === manifest;
+			const shared = (root === 'agents' && otherRoot === 'claude' && linked) || sameContent;
+			if (root !== 'agy' && otherRoot !== 'agy') pairShared = shared;
+			// 离线恢复只写本侧目录，内容不同的其他根原样保留；仍会波及它们的是拆散/经链接改写与名称级 lock 补丁。
+			if (!shared && (linked || (lockPatch && !peers.get(otherRoot)?.has(skill.name)))) {
+				reason = `${ROOT_LABELS[otherRoot]} 中已有不同内容的同名 Skill：${skill.name}`;
+				break;
+			}
+		}
+
+		if (reason) {
+			items.push({...base, state: 'blocked', reason});
 			continue;
 		}
 
-		// `.claude` 投影指向本侧 canonical 时随 canonical 一起更新，不算冲突。
-		const linked = other.state === 'valid' && local.state === 'valid' && other.realPath === local.realPath;
-		const shared = other.state === 'valid' && ((root === 'agents' && linked) || JSON.stringify(other.manifest) === manifest);
-		// 离线恢复只写本侧目录，内容不同的另一侧原样保留；仍会波及它的是拆散本侧共享投影与名称级 lock 补丁。
-		if (other.state === 'valid' && !shared && (linked || (lockPatch && !peer.has(skill.name)))) {
-			items.push({...base, state: 'blocked', reason: `${ROOT_LABELS[otherRoot]} 中已有不同内容的同名 Skill：${skill.name}`});
-			continue;
-		}
-
+		const targets: SkillAgentTargets =
+			root === 'agy'
+				? {cc: false, cx: false, agy: true}
+				: pairShared
+					? {cc: true, cx: true}
+					: {cc: root === 'claude', cx: root === 'agents'};
 		items.push({
 			...base,
 			state: local.state === 'missing' ? 'add' : 'replace',
-			...(contentSame ? {} : {targets: shared ? {cc: true, cx: true} : {cc: root === 'claude', cx: root === 'agents'}}),
+			...(contentSame ? {} : {targets}),
 			...(lockPatch ? {lock: lockPatch} : {})
 		});
 	}

@@ -64,6 +64,7 @@ import {
 	LEGACY_SKILLS_SECTION_MESSAGE,
 	planSkillsImport,
 	type SkillsImportPlan,
+	type SkillsRoot,
 	type SkillsSnapshotOptions,
 	snapshotSkillsSection
 } from './config-transfer-skills.js';
@@ -247,7 +248,7 @@ async function snapshotCategory(
 	includeCredentials: boolean,
 	options: ConfigTransferExportOptions
 ): Promise<TransferResult<CategorySnapshot>> {
-	if (tool === 'agy' && category !== 'rules' && category !== 'mcp') {
+	if (tool === 'agy' && category !== 'rules' && category !== 'mcp' && category !== 'skills') {
 		if (category !== 'providers' && category !== 'settings') return transferFail('validation', 'Antigravity 分类尚未接入');
 		const result = snapshotAgySettingsSection(category, includeCredentials);
 		if (!result.ok) return result;
@@ -264,9 +265,10 @@ async function snapshotCategory(
 			result.warnings
 		);
 	}
-	if (category === 'skills' && (tool === 'ccq' || tool === 'cc')) {
-		// 公共模块 Skills = `~/.agents/skills`（Codex / Pi 共用）；Claude Code Skills = `~/.claude/skills`。
-		const result = await snapshotSkillsSection({...options.skills, root: tool === 'ccq' ? 'agents' : 'claude'});
+	const skillsRoot = category === 'skills' ? SKILLS_ROOT_OF[tool] : undefined;
+	if (skillsRoot) {
+		// 公共模块 Skills = `~/.agents/skills`（Codex / Pi 共用）；Claude Code = `~/.claude/skills`；Antigravity = `~/.gemini/config/skills`。
+		const result = await snapshotSkillsSection({...options.skills, root: skillsRoot});
 		if (!result.ok) return result;
 		return snapshotResult(
 			tool,
@@ -604,15 +606,22 @@ async function previewCategory(
 
 /**
  * Skills 分类 owner 选项：官方 lock 路径只解析一次，供 preview/snapshot/apply/postflight 复用；
- * peer = 同批将执行的另一个 Skills 分类（被跳过/阻断时不传，跳过的分类不产生 lock 写入）。
+ * root = 该分类唯一允许写入的根；peers = 同批将执行的其他 Skills 分类（被跳过/阻断时不传，跳过的分类不产生 lock 写入）。
  */
-function withSkillsContext<T extends ConfigTransferImportOptions>(options: T, peer: unknown): T {
+function withSkillsContext<T extends ConfigTransferImportOptions>(options: T, tool: TransferTool, peers: readonly unknown[]): T {
 	const lockPath = options.skills?.lockPath ?? resolveSkillLockPath({homeDir: options.skills?.homeDir});
-	return {...options, skills: {...options.skills, lockPath, peer}};
+	return {...options, skills: {...options.skills, lockPath, peers, root: SKILLS_ROOT_OF[tool]}};
 }
 
-function otherSkillsKey(tool: TransferTool): string {
-	return tool === 'ccq' ? 'cc:skills' : 'ccq:skills';
+/** Skills 分类 -> 物理根；cx/pi 旧分类已退役。 */
+const SKILLS_ROOT_OF: Partial<Record<TransferTool, SkillsRoot>> = {ccq: 'agents', cc: 'claude', agy: 'agy'};
+
+/** 同批其他 Skills 分类的原始数据；sectionOf 返回 undefined 的分类（不在包内或不执行）不参与。 */
+function skillsPeers(tool: TransferTool, sectionOf: (key: string) => BundleSection | undefined): readonly unknown[] {
+	return (Object.keys(SKILLS_ROOT_OF) as TransferTool[]).flatMap(other => {
+		const section = other === tool ? undefined : sectionOf(identityKey(other, 'skills'));
+		return section ? [section.data] : [];
+	});
 }
 
 function skillsPreview(plan: SkillsImportPlan): CategoryPreview {
@@ -710,7 +719,11 @@ export async function planConfigTransferImport(
 		const skills = identity.category === 'skills';
 		const agy = identity.tool === 'agy';
 		const categoryOptions = skills
-			? withSkillsContext(previewOptions, byIdentity.get(otherSkillsKey(identity.tool))?.data)
+			? withSkillsContext(
+					previewOptions,
+					identity.tool,
+					skillsPeers(identity.tool, key => byIdentity.get(key))
+				)
 			: previewOptions;
 		const targetFact =
 			skills || agy
@@ -844,6 +857,7 @@ async function runCategoryImport(
 				: importExtensionsWithPackages(data, options.piPackages);
 		case 'ccq:skills':
 		case 'cc:skills':
+		case 'agy:skills':
 			return importSkillsSection(data, {...options.skills, dryRun});
 		default:
 			return transferFail('validation', '不支持导入该配置分类');
@@ -861,6 +875,8 @@ function categoryTargetPaths(tool: TransferTool, category: string, data: unknown
 		if (category === 'rules') return [...AGY_STANDALONE_RULES.map(agyRulePath), agyRulePath('config/rules')];
 		// 启停复用 MCP owner，启用缺失条目前会补录 vault。
 		if (category === 'mcp') return [agyMcpConfigPath(), vaultPath()];
+		// 只写 Antigravity 独立副本与按名称共享的官方 lock。
+		if (category === 'skills') return [join(resolveHome(), '.gemini', 'config', 'skills'), skillsLockPath ?? resolveSkillLockPath()];
 		return category === 'providers' ? [agySettingsPath(), agyProvidersDir()] : category === 'settings' ? [agySettingsPath()] : [];
 	}
 	if (tool === 'ccq' && category === 'mcp-library') {
@@ -1163,8 +1179,11 @@ export async function applyConfigTransferImport(
 	};
 	const categoryOptionsOf = (identity: TransferCategoryIdentity): ConfigTransferApplyOptions => {
 		if (identity.category !== 'skills') return options;
-		const peerKey = otherSkillsKey(identity.tool);
-		return withSkillsContext(options, runs(peerKey) ? sections.get(peerKey)?.data : undefined);
+		return withSkillsContext(
+			options,
+			identity.tool,
+			skillsPeers(identity.tool, key => (runs(key) ? sections.get(key) : undefined))
+		);
 	};
 	// Skills merge 与预览时的根/lock 事实绑定；只在任何写入前复核，前序 Skills 分类的合法变化不误拒。
 	for (const item of plan.items) {
