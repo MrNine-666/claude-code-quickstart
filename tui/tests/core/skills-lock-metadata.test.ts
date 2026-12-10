@@ -88,6 +88,25 @@ describe('可迁移条目判定', () => {
 		expect(classifySkillLockEntry(entry)).toEqual({kind: 'transferable', entry, missingUpdateFields: true});
 	});
 
+	// skills 1.10.1：well-known 来源 skillFolderHash 恒为 ""，全局 update 按 sourceBaseUrl + wellKnownDigest 检查。
+	test('well-known 来源以 sourceBaseUrl + wellKnownDigest 为更新基线，不看 skillFolderHash', () => {
+		const wellKnown = {
+			source: 'uizze.sh',
+			sourceType: 'well-known',
+			sourceBaseUrl: 'https://uizze.sh',
+			sourceUrl: 'https://uizze.sh/.well-known/agent-skills/ui-taste/SKILL.md',
+			skillFolderHash: '',
+			wellKnownDigest: 'sha256:f26d607ceb3f3a6fa8c98f8dbcb2b1aeb0392de1953e826bb8893d9e49983bf9',
+			installedAt: '2026-12-04T08:03:59.066Z',
+			updatedAt: '2026-12-04T08:03:59.066Z'
+		};
+		expect(classifySkillLockEntry(wellKnown)).toEqual({kind: 'transferable', entry: wellKnown, missingUpdateFields: false});
+		const {wellKnownDigest: _d, ...noDigest} = wellKnown;
+		expect(classifySkillLockEntry(noDigest)).toMatchObject({kind: 'transferable', missingUpdateFields: true});
+		const {sourceBaseUrl: _b, ...noBase} = wellKnown;
+		expect(classifySkillLockEntry(noBase)).toMatchObject({kind: 'transferable', missingUpdateFields: true});
+	});
+
 	test('本机路径、内部快照与 local 类型只导出内容', () => {
 		for (const entry of [
 			{...github, sourceType: 'local', source: 'C:\\skills\\pdf'},

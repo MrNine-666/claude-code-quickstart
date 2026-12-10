@@ -248,8 +248,19 @@ export function classifySkillLockEntry(entry: unknown): SkillLockEntryClassifica
 		return {kind: 'content-only', reason: 'unsupported'};
 	}
 
-	const hash = entry.skillFolderHash;
-	return {kind: 'transferable', entry, missingUpdateFields: typeof hash !== 'string' || hash === ''};
+	return {kind: 'transferable', entry, missingUpdateFields: !hasUpdateBaseline(entry)};
+}
+
+const nonEmpty = (value: unknown): boolean => typeof value === 'string' && value !== '';
+
+/**
+ * 上游全局 `skills update` 的更新基线（skills 1.10.1）：well-known 来源的 skillFolderHash 恒为 ""，
+ * 按 sourceBaseUrl + wellKnownDigest 检查；其他来源按 skillFolderHash。
+ */
+function hasUpdateBaseline(entry: SkillLockEntry): boolean {
+	return entry.sourceType === 'well-known'
+		? nonEmpty(entry.sourceBaseUrl) && nonEmpty(entry.wellKnownDigest)
+		: nonEmpty(entry.skillFolderHash);
 }
 
 // ── 按名称补丁与原子保存 ────────────────────────────────────────────────────
