@@ -46,7 +46,7 @@ bun scripts/build.ts --target=windows-x64
 - `core/config-transfer-agy.ts` 接入既有 registry、预览、merge/skip 与分类事务。供应商分类同时迁移 profile（Key 受凭据选项控制），不导入/激活系统环境；原生文档仅按当前分类投影恢复，profile 目录同分类快照/恢复，不复制 `gcp` 到临时目录，后续失败保留前序成功。
 - `contracts/agy-settings-schema.json` 为官方滚动 schema 的本地快照，随 runtime 内嵌；来源 `https://antigravity.google/schemas/v1/settings.json`。它是静态校验证据，不是原生加载或统一最低版本承诺。
 - `core/agy-mcp.ts` 拥有 App/CLI 共用的 `~/.gemini/config/mcp_config.json` 原生方言：strict 读取、链接拒绝、官方字段 allowlist、`serverUrl`↔`url` 与 `disabled:true` activation；共享列表、编辑、启停、全删与 `agy:mcp` 迁移经 `core/mcp.ts` / `config-transfer-mcp.ts` 接入，规则见 MCP runtime 合同。
-- agy 扩展页明确不可用；工具接入目标标明不支持。Skills 新增 Antigravity 安装目标（App/CLI 共用 `~/.gemini/config/skills`，上游 selector `antigravity-cli`，单独安装时为独立副本）；更新沿用来源级 `skills update`；`agy:skills` 离线迁移复用 `config-transfer-skills.ts`（root `agy`，只写独立副本与按名称的官方 lock）。既有非交互 Provider CLI 保持原范围。
+- agy 上下文进入扩展页与 Claude Code / Codex 一致切到 Pi 扩展；工具接入目标标明不支持。Antigravity CLI 远程版本取自官方安装脚本的 manifest（`core/agy-update.ts`），更新执行 `agy update` 并重读版本。Skills 新增 Antigravity 安装目标（App/CLI 共用 `~/.gemini/config/skills`，上游 selector `antigravity-cli`，单独安装时为独立副本）；更新沿用来源级 `skills update`；`agy:skills` 离线迁移复用 `config-transfer-skills.ts`（root `agy`，只写独立副本与按名称的官方 lock）。既有非交互 Provider CLI 保持原范围。
 
 Focused 验证（临时 HOME、真实文件和真实 OpenTUI 控件；App probe 仅替换外部进程/网络接口，不接触原生授权）：
 

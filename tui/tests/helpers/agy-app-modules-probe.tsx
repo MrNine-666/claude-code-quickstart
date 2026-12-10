@@ -113,7 +113,10 @@ try {
 	await arrow('down'); // Extensions
 	await enter();
 	capture('Extensions');
-	assert(frame().includes('Antigravity CLI 暂不支持扩展管理'));
+	// 与 Claude Code / Codex 一致：扩展只属于 Pi，进入即切到 Pi 扩展页，Header 只显示 Pi。
+	assert(!frame().includes('暂不支持扩展管理'), 'agy 不再显示专属不可用页');
+	assert(frame().includes('仅管理 Pi 扩展'), '显示 Pi 扩展页');
+	assert(!frame().includes('Antigravity CLI'), 'Header 只显示 Pi');
 	await pressEscape();
 
 	await arrow('down'); // System settings

@@ -1,6 +1,6 @@
 # Claude Code Quickstart (CCQ)
 
-Windows / macOS / Linux 上的 CLI Agent 环境安装器 + 管理控制台，支持 Claude Code、Codex、Pi，并提供 Antigravity CLI 的供应商与通用设置管理。
+Windows / macOS / Linux 上的 CLI Agent 环境安装器 + 管理控制台，支持 Claude Code、Codex、Pi 与 Antigravity CLI。
 
 一条命令装好 Node.js、Git 和 `ccq`，之后在 `ccq` 里统一管理三个 Agent 的工具、供应商、MCP、Skills 和扩展，预览配置与全局规则，并按分类备份和迁移配置。
 
@@ -141,11 +141,11 @@ Antigravity CLI 复用同一供应商列表，支持新增、编辑、删除多�
 
 ![供应商管理](./assets/screenshots/tui-providers.png)
 
-**3）配置文件**：只读预览 Claude Code / Codex / Pi 的普通配置，按 `O` 使用系统默认应用打开文件编辑。Antigravity CLI 可按 `A` 新建或 `E` 编辑通用设置投影、`Ctrl+S` 保存；离开前可保存、放弃或取消。供应商、MCP 等设置在对应页面管理。
+**3）配置文件**：只读预览 Claude Code / Codex / Pi / Antigravity CLI 的普通配置，按 `O` 使用系统默认应用打开文件编辑；文件不存在时按 `A` 新建。供应商、MCP 等设置在对应页面管理。
 
 ![配置文件管理](./assets/screenshots/tui-config.png)
 
-**4）全局规则**：只读预览三个 Agent 的全局规则文件，按 `O` 使用系统默认应用打开编辑，让 Agent 每次对话都遵守你的要求。
+**4）全局规则**：只读预览四个 Agent 的全局规则文件，按 `O` 使用系统默认应用打开编辑，让 Agent 每次对话都遵守你的要求。Antigravity 有多个原生规则文件，先选文件再预览；按 `A` 新建模块规则。
 
 ![全局规则管理](./assets/screenshots/tui-prompt.png)
 
@@ -166,7 +166,7 @@ Pi MCP 需要 **Pi >=1.0.0**。修改后在 Pi 中运行 `/reload` 或重开会�
 **8）系统设置**：设置自动更新偏好，并按分类备份 / 迁移配置。
 
 - **导出**：`Ctrl+O` 打开分类选择弹窗，按 `Space` 勾选、方向键折叠 / 展开，`Enter` 选择保存位置，生成 `.ccq-backup` 文件
-- **导入**：`Ctrl+I` 选择备份文件，再按分类选择合并 / 覆盖 / 跳过；默认合并，保留备份中未出现的本机内容。覆盖目前仅支持全局规则与 CCQ 自动更新偏好，执行前需要再次确认；其它分类只支持合并 / 跳过
+- **导入**：`Ctrl+I` 选择备份文件，再按分类选择合并 / 覆盖 / 跳过；默认合并，保留备份中未出现的本机内容。覆盖目前支持全局规则与 CCQ 自动更新偏好；MCP 按 server id 整体替换，只能覆盖或跳过。覆盖执行前需要再次确认；其它分类只支持合并 / 跳过
 - **自动更新**：默认关闭；开启后启动时静默下载新版，正常退出时应用已验证的更新
 - **保存设置**：`Ctrl+S` 保存自动更新、加密选项与备份密码；密码字段聚焦时 `Ctrl+K` 清空草稿，再按 `Ctrl+S` 才会持久清除
 
