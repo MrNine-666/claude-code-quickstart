@@ -102,6 +102,8 @@ function InstalledSkillBody({skill}: {readonly skill: InstalledSkillItem}) {
 				<StateBadge label={SKILLS_TARGET_LABELS.cc} installed={itemAvailableOn(skill, 'cc')} />
 				<text fg={colors.muted}>{'  '}</text>
 				<StateBadge label={SKILLS_TARGET_LABELS.cx} installed={itemAvailableOn(skill, 'cx')} />
+				<text fg={colors.muted}>{'  '}</text>
+				<StateBadge label={SKILLS_TARGET_LABELS.agy} installed={itemAvailableOn(skill, 'agy')} />
 			</box>
 		</box>
 	);

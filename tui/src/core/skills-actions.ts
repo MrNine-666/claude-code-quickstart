@@ -266,7 +266,7 @@ export async function updateSkills(
 	const args = ['--yes', SKILLS_CLI_PACKAGE, 'update', ...skillNames, ...scopeArgs(scope), '-y'];
 	emit(onProgress, {
 		level: 'info',
-		message: '正在更新 Skills（最长等待 10 分钟）...',
+		message: '正在按来源更新 Skills；上游可能同时更新或新增其他 Agent 目标（最长等待 10 分钟）...',
 		instruction: formatCommandInstruction('npx', args)
 	});
 

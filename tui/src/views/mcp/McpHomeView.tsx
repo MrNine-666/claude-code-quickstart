@@ -6,7 +6,9 @@ import {AGENT_CONTEXT_LABELS, AGENT_CONTEXT_ORDER, type AgentContext} from '../.
 import {colors} from '../../theme/index.js';
 import {MCP_GRID_COLUMNS, type McpGridDirection, type McpToggleDraft, type McpViewRow} from './mcp-view-actions.js';
 
-const TOGGLE_MODAL_WIDTH = 56;
+const TOGGLE_MODAL_WIDTH = 60;
+// MCP 在 Antigravity 侧是 App/CLI 共用文件，卡片与开关不沿用 “Antigravity CLI” 上下文名。
+const MCP_AGENT_LABELS: Readonly<Record<AgentContext, string>> = {...AGENT_CONTEXT_LABELS, agy: 'Antigravity'};
 
 export type McpHomeMode = 'list' | 'select-toggle-target' | 'confirm-remove';
 
@@ -74,7 +76,7 @@ export function McpHomeView({
 						fg={colors.text}
 						selectionBg={colors.selectionBg}
 						selectionFg={colors.selectionFg}
-					>{`即将删除 ${current.Id}：移除 Claude Code、Codex、Pi 的同名配置及共享定义，包括未由 CCQ 创建的配置。`}</text>
+					>{`即将删除 ${current.Id}：移除 Claude Code、Codex、Pi、Antigravity 的同名配置及共享定义，包括未由 CCQ 创建的配置。`}</text>
 				</Modal>
 			) : null}
 			<McpListInput
@@ -130,11 +132,7 @@ function McpGrid({rows, cursor, active}: {readonly rows: readonly McpViewRow[]; 
 									marginRight={index % MCP_GRID_COLUMNS === 0 ? 1 : 0}
 								>
 									<Card title={server.Id} focused={active && index === safeCursor} minHeight={3} multiLine>
-										<DualStateBadges
-											cc={server.injectByAgent.cc}
-											cx={server.injectByAgent.cx}
-											pi={server.injectByAgent.pi}
-										/>
+										<AgentStateBadges states={server.injectByAgent} />
 									</Card>
 								</box>
 							))}
@@ -157,22 +155,15 @@ function mcpCardId(index: number): string {
 	return `mcp-grid-item-${index}`;
 }
 
-function DualStateBadges({
-	cc,
-	cx,
-	pi
-}: {
-	readonly cc: McpViewRow['injectByAgent']['cc'];
-	readonly cx: McpViewRow['injectByAgent']['cx'];
-	readonly pi: McpViewRow['injectByAgent']['pi'];
-}) {
+function AgentStateBadges({states}: {readonly states: McpViewRow['injectByAgent']}) {
 	return (
 		<box flexDirection="row" height={1} overflow="hidden">
-			<StateBadge label={AGENT_CONTEXT_LABELS.cc} state={cc} />
-			<text fg={colors.muted}>{'  '}</text>
-			<StateBadge label={AGENT_CONTEXT_LABELS.cx} state={cx} />
-			<text fg={colors.muted}>{'  '}</text>
-			<StateBadge label={AGENT_CONTEXT_LABELS.pi} state={pi} />
+			{AGENT_CONTEXT_ORDER.map((ctx, index) => (
+				<React.Fragment key={ctx}>
+					{index > 0 ? <text fg={colors.muted}>{'  '}</text> : null}
+					<StateBadge label={MCP_AGENT_LABELS[ctx]} state={states[ctx]} />
+				</React.Fragment>
+			))}
 		</box>
 	);
 }
@@ -213,35 +204,41 @@ function ToggleTargetModal({
 					const enabled = Boolean(draft[ctx]);
 					const focused = ctx === selected;
 					return (
-						<box key={ctx} flexDirection="row">
-							<text
-								fg={focused ? colors.primary : colors.muted}
-								attributes={focused ? TextAttributes.BOLD : 0}
-								selectionBg={colors.selectionBg}
-								selectionFg={colors.selectionFg}
-								flexGrow={1}
-							>
-								{`${focused ? '›' : ' '} ${AGENT_CONTEXT_LABELS[ctx]} `}
-							</text>
-							<text
-								fg={!state.supported ? colors.warning : enabled ? colors.success : colors.muted}
-								selectionBg={colors.selectionBg}
-								selectionFg={colors.selectionFg}
-								flexShrink={0}
-							>
-								{state.supported ? (enabled ? '● 已开启' : '○ 已禁用') : `⊘ ${mcpUnsupportedHint(state.reason)}`}
-							</text>
+						<box key={ctx} flexDirection="column">
+							<box flexDirection="row">
+								<text
+									fg={focused ? colors.primary : colors.muted}
+									attributes={focused ? TextAttributes.BOLD : 0}
+									selectionBg={colors.selectionBg}
+									selectionFg={colors.selectionFg}
+									flexGrow={1}
+								>
+									{`${focused ? '›' : ' '} ${MCP_AGENT_LABELS[ctx]} `}
+								</text>
+								<text
+									fg={!state.supported ? colors.warning : enabled ? colors.success : colors.muted}
+									selectionBg={colors.selectionBg}
+									selectionFg={colors.selectionFg}
+									flexShrink={0}
+								>
+									{state.supported ? (enabled ? '● 已开启' : '○ 已禁用') : '⊘ 不支持'}
+								</text>
+							</box>
+							{/* 具体原因可能很长，单独成行，避免挤压 Agent 名称列。 */}
+							{!state.supported && state.reason ? (
+								<text fg={colors.warning} selectionBg={colors.selectionBg} selectionFg={colors.selectionFg}>
+									{`    ${mcpUnsupportedHint(state.reason)}`}
+								</text>
+							) : null}
 						</box>
 					);
 				})}
-				<text fg={colors.muted}>Pi 配置变更后 /reload 或重开会话；登录由 pi mcp login 管理。冲突扩展需手动处理。</text>
 			</box>
 		</Modal>
 	);
 }
 
-function mcpUnsupportedHint(reason?: string): string {
-	if (!reason) return '不支持';
+function mcpUnsupportedHint(reason: string): string {
 	if (reason === 'pi-not-installed' || /Pi Agent CLI.*未安装/i.test(reason)) {
 		return '需先安装 Pi Agent CLI';
 	}

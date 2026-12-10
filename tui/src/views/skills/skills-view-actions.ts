@@ -7,6 +7,7 @@ import {
 	normalizeSkillSourceIdentity,
 	otherAgentsOf,
 	skillSourcesEquivalent,
+	skillMutationProjections,
 	storageRootsOf,
 	type SkillsStorageRoot
 } from '../../core/skills-installed.js';
@@ -200,7 +201,7 @@ export function runTopologyTransitionAction(
 	// 确认后只认已快照的逻辑实例，避免刷新排序把迁移打到同名另一来源（R2/R6）。
 	const current = pendingInstance(view) ?? selectedInstalled(view);
 	const target = agentTargetsOfDraft(view.installDraft);
-	if (!current || (!target.cc && !target.cx)) {
+	if (!current || (!target.cc && !target.cx && !target.agy)) {
 		dispatch({type: 'action-failed', error: '当前 Skill 或目标 Agent 集合无效'});
 		return;
 	}
@@ -213,7 +214,7 @@ export function runTopologyTransitionAction(
 	dispatch({type: 'confirm'});
 	void (async () => {
 		try {
-			const result = await services.transitionAgents(current, target, progressSink(dispatch), signal);
+			const result = await services.transitionAgents(current, target, progressSink(dispatch), signal, view.installed);
 			throwIfAborted(signal);
 			await finishTopologyLifecycle(result, cache, dispatch, current, target, signal);
 		} catch (error) {
@@ -284,8 +285,8 @@ async function reconcileManagedLifecycle(
 		const current = installed.find((item: InstalledSkillItem) => item.id === feedback.expected!.instanceId);
 		const actual = current ? managedAgentTargetsOfItem(current) : undefined;
 		const expected = feedback.expected.target;
-		if (!actual || actual.cc !== expected.cc || actual.cx !== expected.cx) {
-			dispatch({type: 'action-failed', error: '最终检测未确认目标 Agent 集合'});
+		if (!actual || actual.cc !== expected.cc || actual.cx !== expected.cx || Boolean(actual.agy) !== Boolean(expected.agy)) {
+			dispatch({type: 'lifecycle-reconciled', installed, error: '最终检测未确认目标 Agent 集合'});
 			return;
 		}
 	}
@@ -332,10 +333,26 @@ export function runConfirmedUninstallAction(
 				return;
 			}
 
-			const error = outcome.outcome === 'complete' ? undefined : (outcome.error ?? '卸载未完全完成');
-			dispatch({type: 'uninstall-reconciled', installed: refreshed.result ?? [], ...(error ? {error} : {})});
-			const completeCount = outcome.items.filter(item => item.result.outcome === 'complete').length;
-			if (outcome.outcome === 'complete') toast.success(`已卸载 ${completeCount} 个 Skill`);
+			const installed = refreshed.result ?? [];
+			const pathKey = (path: string) => (process.platform === 'win32' ? path.replaceAll('\\', '/').toLowerCase() : path);
+			const remaining = targets.filter(target => {
+				const paths = new Set(skillMutationProjections(target).map(projection => pathKey(projection.path)));
+				return installed.some(
+					item =>
+						item.id === target.id ||
+						(item.name === target.name &&
+							skillMutationProjections(item).some(projection => paths.has(pathKey(projection.path))))
+				);
+			});
+			const error =
+				remaining.length > 0
+					? `最终检测未确认卸载：${remaining.map(item => item.name).join('、')}${outcome.error ? `\n${outcome.error}` : ''}`
+					: outcome.outcome === 'complete'
+						? undefined
+						: (outcome.error ?? '卸载未完全完成');
+			dispatch({type: 'uninstall-reconciled', installed, ...(error ? {error} : {})});
+			const completeCount = targets.length - remaining.length;
+			if (!error) toast.success(`已卸载 ${completeCount} 个 Skill`);
 			else toast.info(`${completeCount}/${targets.length} 个 Skill 卸载完成，已按最新检测结果刷新`);
 		})
 		.catch(error => {
@@ -368,7 +385,7 @@ export function runUpdateSelectedIfReadyAction(
 				signal,
 				result.noChange
 					? `${result.updatedNames.length} 个名称已是最新版本`
-					: `已更新 ${result.updatedNames.length} 个名称${result.skippedInstanceIds.length > 0 ? `，跳过 ${result.skippedInstanceIds.length} 个未知来源` : ''}`
+					: `${result.updatedNames.length} 个名称的更新命令已完成${result.skippedInstanceIds.length > 0 ? `，跳过 ${result.skippedInstanceIds.length} 个未知来源` : ''}；已按 CLI 检测刷新`
 			)
 		)
 		.catch((error: unknown) => {
@@ -422,7 +439,11 @@ export function topologyLabel(topology: SkillTopology | undefined): string {
 }
 
 /** Skills 模块目标标签：skills CLI 1.7 起 Pi 与 Codex 共用 `.agents`，合并为一个目标（全局 Agent 标签不变）。 */
-export const SKILLS_TARGET_LABELS: Readonly<Record<SkillsInstallTarget, string>> = {cc: AGENT_CONTEXT_LABELS.cc, cx: 'Codex / Pi'};
+export const SKILLS_TARGET_LABELS: Readonly<Record<SkillsInstallTarget, string>> = {
+	cc: AGENT_CONTEXT_LABELS.cc,
+	cx: 'Codex / Pi',
+	agy: 'Antigravity'
+};
 
 export function agentTargetsLabel(target: SkillAgentTargets): string {
 	const labels = SKILLS_INSTALL_TARGET_ORDER.filter(agent => target[agent]).map(agent => SKILLS_TARGET_LABELS[agent]);
@@ -436,6 +457,8 @@ export function storageRootLabel(root: SkillsStorageRoot): string {
 			return '.claude/skills';
 		case 'agents':
 			return '.agents/skills';
+		case 'agy':
+			return '.gemini/config/skills';
 		case 'codex':
 			return '.codex/skills';
 		case 'pi-global':

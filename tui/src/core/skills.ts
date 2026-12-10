@@ -10,11 +10,10 @@ export type ExecFn = (command: string, args: readonly string[], options?: {timeo
 // Skills core：已安装检测 + skills find 搜索 + parser（design D11）。
 // 搜索数据源固定为 `npx --yes skills find <query>`，命令不可用/不可解析时报错，不回退 catalogue。
 
-export type SkillsCliAgent = 'claude-code' | 'codex' | 'pi';
+export type SkillsCliAgent = 'claude-code' | 'codex' | 'pi' | 'antigravity-cli';
 export type SkillsScope = 'global' | 'project';
 
 export function skillsAgentOf(agentContext: AgentContext): SkillsCliAgent {
-	if (agentContext === 'agy') throw new Error('Antigravity 共享 Skills 尚未接入');
 	switch (agentContext) {
 		case 'cc':
 			return 'claude-code';
@@ -22,6 +21,8 @@ export function skillsAgentOf(agentContext: AgentContext): SkillsCliAgent {
 			return 'codex';
 		case 'pi':
 			return 'pi';
+		case 'agy':
+			return 'antigravity-cli';
 	}
 }
 
@@ -30,7 +31,9 @@ export function skillsAgentOf(agentContext: AgentContext): SkillsCliAgent {
 export const SKILL_AGENT_DISPLAY_TO_CONTEXT: Readonly<Record<string, AgentContext>> = {
 	'Claude Code': 'cc',
 	Codex: 'cx',
-	Pi: 'pi'
+	Pi: 'pi',
+	Antigravity: 'agy',
+	'Antigravity CLI': 'agy'
 };
 
 /** 某 skill 是否在给定 agent 上（按 agents displayName 判定）。纯函数，供投影与门禁复用。 */

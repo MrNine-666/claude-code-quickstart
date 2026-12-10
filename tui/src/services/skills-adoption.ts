@@ -1,4 +1,5 @@
-import {lstat} from 'node:fs/promises';
+import {lstat, realpath} from 'node:fs/promises';
+import {join} from 'node:path';
 import type {ProgressCallback} from '../core/exec.js';
 import {
 	createSkillsChildEnv,
@@ -10,6 +11,10 @@ import {
 import {resolveHome} from '../core/paths.js';
 import {
 	buildSkillsOwnershipIndex,
+	buildSkillsDeletionOwnershipIndex,
+	itemAvailableOn,
+	skillDeletionCandidatePaths,
+	storageRootsOf,
 	currentTopologyOfItem,
 	needsManagedMigration,
 	otherAgentsOf,
@@ -18,10 +23,13 @@ import {
 	type InstalledSkillItem
 } from '../core/skills-installed.js';
 import {
+	agySkillPath,
+	agyUsesCanonical,
 	cleanupSkillSnapshot,
 	createSkillSnapshot,
 	inspectSkillStorage,
 	preferredSkillContentPath,
+	readSkillManifest,
 	removeSkillTarget,
 	targetTopologyOfDraft,
 	topologyOfInspection,
@@ -172,7 +180,7 @@ async function deleteStaleSourcePaths(
 	const deleted: string[] = [];
 	const remaining: string[] = [];
 	for (const projection of item.projections) {
-		if (targetRoots.includes(projection.root as 'claude' | 'agents')) continue;
+		if (projection.root === 'agy' || targetRoots.includes(projection.root as 'claude' | 'agents')) continue;
 		const verdict = await verifySkillDeletionTarget(projection.path, item.name, roots, ownership);
 		if (!verdict.ok) {
 			remaining.push(projection.path);
@@ -400,21 +408,143 @@ export async function transitionSkillTopology(
 	}
 }
 
-/**
- * 按 Claude Code 与 Codex / Pi 两个目标切换拓扑。skills CLI 1.7 起 Pi 直接读取 `.agents`，
- * 不再有独立 Pi 投影，因此完全复用 C/X 安全拓扑事务。
- */
+/** 安装目标管理；App/CLI 是一个 agy 目标，既有 C/X-only 请求继续走原拓扑事务。 */
 export async function transitionSkillAgents(
 	item: InstalledSkillItem,
 	target: SkillAgentTargets,
 	onProgress?: ProgressCallback,
 	exec?: SkillsExecFn,
-	options: SkillStorageOptions = {}
+	options: SkillStorageOptions & {readonly installed?: readonly InstalledSkillItem[]} = {}
 ): Promise<SkillsAdoptionResult> {
+	if (target.agy || itemAvailableOn(item, 'agy')) {
+		return transitionWithAntigravity(item, target, onProgress, exec, options);
+	}
 	const topology = targetTopologyOfDraft(target);
 	if (topology === 'empty') {
 		return failureResult('至少保留一个安装目标', await inspectSkillStorage(item.name, options), undefined, false);
 	}
 
+	if (currentTopologyOfItem(item) !== topology && (await agyUsesCanonical(item.name, options))) {
+		return failureResult(
+			'Antigravity 目标仍链接到 Codex / Pi 的本体，请同时管理 Antigravity 目标或先解除该链接',
+			await inspectSkillStorage(item.name, options),
+			undefined,
+			false
+		);
+	}
 	return transitionSkillTopology(item, topology, onProgress, exec, options);
+}
+
+async function transitionWithAntigravity(
+	item: InstalledSkillItem,
+	target: SkillAgentTargets,
+	onProgress: ProgressCallback | undefined,
+	exec: SkillsExecFn | undefined,
+	options: SkillStorageOptions & {readonly installed?: readonly InstalledSkillItem[]}
+): Promise<SkillsAdoptionResult> {
+	const inspection = await inspectSkillStorage(item.name, options);
+	if (item.provenance.kind !== 'known') return failureResult('未知来源 Skill 不能切换安装目标', inspection, undefined, false);
+	if (!target.cc && !target.cx && !target.agy) return failureResult('至少保留一个安装目标', inspection, undefined, false);
+	const current = {cc: itemAvailableOn(item, 'cc'), cx: itemAvailableOn(item, 'cx'), agy: itemAvailableOn(item, 'agy')};
+	const legacy = storageRootsOf(item).includes('codex');
+	if (current.cc === target.cc && current.cx === target.cx && current.agy === Boolean(target.agy) && !legacy) {
+		return {success: true, outcome: 'complete', mutated: false, inspection};
+	}
+	const home = options.homeDir ?? resolveHome();
+	const roots = supportedSkillsRoots(home);
+	const ownership = buildSkillsDeletionOwnershipIndex(options.installed ?? [item], home);
+	const paths = {
+		cc: join(home, '.claude', 'skills', item.name),
+		cx: join(home, '.agents', 'skills', item.name),
+		agy: agySkillPath(item.name, options)
+	};
+	const snapshots: SkillSnapshot[] = [];
+	let mutated = false;
+	try {
+		const existing: Array<Awaited<ReturnType<typeof verifySkillDeletionTarget>> & {ok: true}> = [];
+		for (const path of skillDeletionCandidatePaths(item, home)) {
+			const verdict = await verifySkillDeletionTarget(path, item.name, roots, ownership, item.id);
+			if (!verdict.ok) throw new Error(verdict.reason);
+			existing.push(verdict);
+		}
+		for (const agent of ['cc', 'cx', 'agy'] as const) {
+			if (!target[agent]) continue;
+			try {
+				await lstat(paths[agent]);
+			} catch (error) {
+				if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
+				throw error;
+			}
+			if (!existing.some(value => value.target.path === paths[agent]))
+				throw new Error(`${agent} 目标已有同名内容，不属于本次可覆盖范围`);
+		}
+		if (current.cx && !target.cx && otherAgentsOf(item).length > 0)
+			throw new Error('其他 Agent 仍使用共享本体，不能移除 Codex / Pi 目标');
+		for (const verdict of existing) {
+			snapshots.push(await createSkillSnapshot(verdict.target.symlinkTarget ?? verdict.target.path, item.name, options));
+		}
+		const cxChanged = current.cc !== target.cc || current.cx !== target.cx || legacy;
+		if (cxChanged && !current.agy && (await agyUsesCanonical(item.name, options)))
+			throw new Error('Antigravity 目标仍链接到 Codex / Pi 的本体，无法证明本次变更不影响它');
+		const agyFact = existing.find(value => value.target.root === 'agy');
+		// C/X 本体将改变且 App/CLI 链接依赖它时，先按单目标安装语义分离该已选目标。
+		if (target.agy && (!current.agy || (cxChanged && agyFact?.target.kind === 'symlink'))) {
+			mutated = true;
+			const action = await runSkillsAdd(
+				{
+					source: item.provenance.installSource,
+					skillNames: [item.name],
+					agents: ['agy'],
+					copy: true,
+					env: topologyEnv(options, true)
+				},
+				onProgress,
+				exec
+			);
+			if (!action.success) throw new Error(commandError(action, 'Antigravity 目标安装失败'));
+			await readSkillManifest(paths.agy, item.name);
+		}
+		if (cxChanged && (target.cc || target.cx)) {
+			mutated = true;
+			const agents = [...(target.cx ? ['cx' as const] : []), ...(target.cc ? ['cc' as const] : [])];
+			const action = await runSkillsAdd(
+				{
+					source: item.provenance.installSource,
+					skillNames: [item.name],
+					agents,
+					copy: !(target.cc && target.cx),
+					env: topologyEnv(options, true)
+				},
+				onProgress,
+				exec
+			);
+			if (!action.success) throw new Error(commandError(action, '目标安装失败'));
+			const after = await inspectSkillStorage(item.name, options);
+			if ((target.cc && !after.claudeValid) || (target.cx && !after.canonicalValid)) throw new Error('目标内容未通过文件检查');
+		}
+		// 仍有保留目标，官方 remove 的 canonical/lock GC 不能证明隔离；复用已验证精确删除，保留共享跟踪。
+		for (const verdict of [...existing].sort((a, b) => Number(b.target.kind === 'symlink') - Number(a.target.kind === 'symlink'))) {
+			const root = verdict.target.root;
+			if ((root === 'claude' && target.cc) || (root === 'agents' && target.cx) || (root === 'agy' && target.agy)) continue;
+			const fresh = await verifySkillDeletionTarget(verdict.target.path, item.name, roots, ownership, item.id);
+			if (!fresh.ok) throw new Error(fresh.reason);
+			mutated = true;
+			await removeSkillTarget(fresh.target);
+		}
+		if (target.agy) await readSkillManifest(await realpath(paths.agy), item.name);
+		const final = await inspectSkillStorage(item.name, options);
+		if ((target.cc && !final.claudeValid) || (target.cx && !final.canonicalValid)) throw new Error('目标内容未通过最终检查');
+		await Promise.all(snapshots.map(cleanupSkillSnapshot));
+		return {success: true, outcome: 'complete', mutated, inspection: final};
+	} catch (error) {
+		if (!mutated) await Promise.all(snapshots.map(cleanupSkillSnapshot));
+		return {
+			success: false,
+			outcome: mutated ? 'partial' : 'failed',
+			mutated,
+			inspection: await inspectSkillStorage(item.name, options),
+			error: error instanceof Error ? error.message : String(error),
+			...(mutated && snapshots[0] ? {recoveryPath: snapshots[0].root} : {})
+		};
+	}
 }

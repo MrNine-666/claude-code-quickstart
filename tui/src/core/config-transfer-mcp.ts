@@ -3,7 +3,10 @@ import {type SectionMergeReport, type TransferResult, transferFail, transferOk} 
 import {readCodexConfigDocumentStrict} from './codex-config.js';
 import type {execCommand} from './exec.js';
 import {readJsonFileStrict} from './fs-utils.js';
+import {AGY_MCP_NOT_DETECTED, agyMcpDetected, readAgyMcpConfig} from './agy-mcp.js';
 import {
+	agyProjectionOf,
+	agyToggleBlocker,
 	backfillRuntimeMcpToVault,
 	checkRuntimeTargetsReadable,
 	disableServer,
@@ -61,7 +64,7 @@ export type McpLibrarySection = {
 
 const MCP_ACTIVATION_FORMAT = 'activation';
 
-type McpAgent = 'cc' | 'cx' | 'pi';
+type McpAgent = 'cc' | 'cx' | 'pi' | 'agy';
 
 /** Agent MCP 分类：只迁移开关；配置一律来自共享契约。 */
 export type McpActivationSection = {
@@ -441,6 +444,7 @@ export async function importMcpLibrarySection(
 	if (unreadable) {
 		return transferFail('conflict', `本机 MCP 配置无法读取，已停止导入：${unreadable.Status}`);
 	}
+	const agySynced: string[] = [];
 
 	await detectPiMcpNative(options.exec);
 	let written: TransferResult<SectionMergeReport>;
@@ -474,6 +478,12 @@ export async function importMcpLibrarySection(
 				if (piBlocker) {
 					return transferFail('conflict', `MCP ${entry.id} 无法同步到本机 Pi 条目：${piBlocker}`);
 				}
+				const agy = agyProjectionOf(entry.id, next.config ?? {});
+				if (agy.kind === 'blocked') {
+					return transferFail('conflict', `MCP ${entry.id} 无法同步到本机 Antigravity 条目：${agy.reason}`);
+				}
+				if (agy.kind === 'skip') warnings.push(`MCP ${entry.id} 无法表达为 Antigravity 配置，保持缺失：${agy.reason}`);
+				else if (agy.kind !== 'not-detected') agySynced.push(entry.id);
 
 				if (local) {
 					replaced.push(entry.id);
@@ -485,6 +495,10 @@ export async function importMcpLibrarySection(
 				}
 
 				meta.servers[entry.id] = next;
+			}
+
+			if (agySynced.length > 0) {
+				warnings.push(`MCP 共享定义将同步到 Antigravity：${agySynced.join(', ')}；已有条目保留开关，缺失条目以禁用写入`);
 			}
 
 			if (!options.dryRun && added.length + replaced.length > 0) {
@@ -542,6 +556,11 @@ function readAgentRuntime(tool: McpAgent): TransferResult<AgentRuntime> {
 		return transferOk({servers: isRecord(servers) ? servers : {}});
 	}
 
+	if (tool === 'agy') {
+		const agy = readAgyMcpConfig();
+		return agy.ok ? transferOk({servers: agy.data.mcpServers}) : transferFail('conflict', agy.error);
+	}
+
 	const native = readPiMcpConfig();
 	if (!native.ok) {
 		return transferFail('conflict', native.detail);
@@ -554,7 +573,7 @@ function readAgentRuntime(tool: McpAgent): TransferResult<AgentRuntime> {
 	});
 }
 
-/** Claude 存在即开启；Codex/Pi `enabled !== false`，旧 Pi `disabled:true` 视为禁用。 */
+/** Claude 存在即开启；Codex/Pi `enabled !== false`，旧 Pi 与 Antigravity `disabled:true` 视为禁用。 */
 function isRuntimeActive(tool: McpAgent, config: unknown): boolean {
 	return isRecord(config) && (tool === 'cc' || (config.enabled !== false && config.disabled !== true));
 }
@@ -597,6 +616,10 @@ export function parseMcpActivationSection(tool: McpAgent, value: unknown): Trans
 	}
 
 	const legacy = value.format === undefined;
+	// Antigravity 分类只有新格式，不为其推导旧包开关。
+	if (legacy && tool === 'agy') {
+		return transferFail('validation', 'MCP 分类格式不受支持');
+	}
 	const servers: {readonly id: string; readonly enabled: boolean}[] = [];
 	const seen = new Set<string>();
 	for (const raw of value.servers) {
@@ -632,11 +655,23 @@ function piBlocker(id: string, known: boolean): string | undefined {
 	return fact.supported ? undefined : piMcpDisplayReason(fact.reason ?? 'pi-not-detected');
 }
 
+/** 同 piBlocker：已知 id 按本机事实检查；仅包内契约有的 id 只能检查文件是否可读。 */
+function agyActivationBlocker(id: string, known: boolean): string | undefined {
+	if (known) return agyToggleBlocker(id);
+	if (!agyMcpDetected()) return AGY_MCP_NOT_DETECTED;
+	const read = readAgyMcpConfig();
+	return read.ok ? undefined : read.error;
+}
+
 /** 覆盖导入 Agent MCP 开关：包内 id 按包内状态启用/禁用（配置来自契约）；包外 id 不变。 */
 export async function importMcpActivationSection(
 	tool: McpAgent,
 	data: unknown,
-	options: {readonly dryRun?: boolean; readonly contractIds?: ReadonlySet<string>; readonly exec?: typeof execCommand}
+	options: {
+		readonly dryRun?: boolean;
+		readonly contractIds?: ReadonlySet<string>;
+		readonly exec?: typeof execCommand;
+	}
 ): Promise<TransferResult<SectionMergeReport>> {
 	const parsed = parseMcpActivationSection(tool, data);
 	if (!parsed.ok) {
@@ -685,13 +720,14 @@ export async function importMcpActivationSection(
 		}
 
 		const present = Object.hasOwn(runtime.data.servers, id);
-		// Claude 关闭即条目缺失，因此缺失 + 目标关闭已是目标状态；Codex/Pi 缺失需写 enabled:false。
+		// Claude 关闭即条目缺失，因此缺失 + 目标关闭已是目标状态；Codex/Pi/Antigravity 缺失需写禁用投影。
 		if (isRuntimeActive(tool, runtime.data.servers[id]) === enabled && (present || tool === 'cc')) {
 			unchanged.push(id);
 			continue;
 		}
 
-		const blocker = tool === 'pi' ? piBlocker(id, present || Object.hasOwn(vault.data.servers, id)) : undefined;
+		const known = present || Object.hasOwn(vault.data.servers, id);
+		const blocker = tool === 'pi' ? piBlocker(id, known) : tool === 'agy' ? agyActivationBlocker(id, known) : undefined;
 		if (blocker) {
 			skipped.push(id);
 			warnings.push(`MCP ${id} 已跳过：${blocker}`);

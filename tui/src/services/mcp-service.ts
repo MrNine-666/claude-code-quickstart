@@ -24,6 +24,7 @@ import {definitionHash} from '../core/mcp-vault.js';
 import {type McpConfigEntry} from '../core/mcp-config-builder.js';
 import {parseMcpFormInput} from '../core/mcp-form.js';
 import {currentPiMcpNativeFact, readPiMcpConfig} from '../core/pi-mcp-adapter.js';
+import {agyMcpDetected} from '../core/agy-mcp.js';
 import {loadMcpContract, type McpServerDefinition} from '../core/mcp-contract.js';
 
 // MCP service：TUI 视图唯一入口。enable/disable/remove 后统一落盘（HC-MCP-RULES-OFF：不再同步 rules 文件）。
@@ -232,8 +233,9 @@ function persistParsed(
 ): McpServiceResult {
 	const native = validateSharedPi ? readPiMcpConfig() : null;
 	const piConfig = native?.ok ? native.document.mcpServers[serverId] : undefined;
-	const piShared = validateSharedPi && (Boolean(piConfig) || currentPiMcpNativeFact().supported);
-	const parsed = parseMcpFormInput(serverId, text, piShared ? 'pi-shared' : false);
+	// 需要写入原生方言侧（Pi 已有条目/能力可用，或检测到 Antigravity）时不做通用规整，定义错误直接拒绝。
+	const rawShared = validateSharedPi && (Boolean(piConfig) || currentPiMcpNativeFact().supported || agyMcpDetected());
+	const parsed = parseMcpFormInput(serverId, text, rawShared ? 'shared-raw' : false);
 	if (!parsed.ok) {
 		return {ok: false, error: parsed.error};
 	}

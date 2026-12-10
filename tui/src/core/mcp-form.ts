@@ -1,6 +1,6 @@
 import {loadMcpContract, type McpServerDefinition} from './mcp-contract.js';
 import {validateServerId, type McpConfigEntry} from './mcp-config-builder.js';
-import {validatePiMcpServer, validatePiMcpSharedServer} from './pi-mcp-adapter.js';
+import {validatePiMcpServer, validateSharedMcpDefinition} from './pi-mcp-adapter.js';
 import {parseEditableJson} from './editable-json.js';
 
 // MCP 表单 core（JSON 即真源范式）：模板生成、config↔JSON、保存校验。
@@ -277,7 +277,12 @@ function applyBucketOrDelete(config: McpConfigEntry, key: string, value: unknown
  * - http URL 若含 `{NAME}` 占位符：优先用 env[NAME] 做 encodeURIComponent 替换（兼容旧模板），
  *   成功后剥离对应 env；仍有未替换占位符则报错
  */
-export function parseMcpFormInput(serverId: string, json: string, piNative: boolean | 'pi-shared' = false): McpFormParseResult {
+/**
+ * piNative=true：直接保存 Pi 原生配置，按 Pi raw schema 严格校验。
+ * 'shared-raw'：共享定义需写入原生方言侧（Pi/Antigravity）时，不做通用规整，只拒绝定义本身的错误；
+ * 某侧不支持的字段由该侧写入时删除。
+ */
+export function parseMcpFormInput(serverId: string, json: string, piNative: boolean | 'shared-raw' = false): McpFormParseResult {
 	const trimmedId = serverId.trim();
 	const idError = validateServerId(trimmedId);
 	if (idError) {
@@ -291,9 +296,8 @@ export function parseMcpFormInput(serverId: string, json: string, piNative: bool
 
 	// Validate native input BEFORE generic Claude normalization can hide SSE or coerce bad env/args.
 	if (piNative) {
-		const error =
-			piNative === 'pi-shared' ? validatePiMcpSharedServer(trimmedId, format.value) : validatePiMcpServer(trimmedId, format.value);
-		if (error) return {ok: false, error: `Pi 原生 MCP: ${error}`};
+		const error = piNative === 'shared-raw' ? validateSharedMcpDefinition(format.value) : validatePiMcpServer(trimmedId, format.value);
+		if (error) return {ok: false, error: piNative === 'shared-raw' ? `MCP 配置无效：${error}` : `Pi 原生 MCP: ${error}`};
 	}
 	// Native empty Authorization changes OAuth selection; valid fields must not undergo Claude normalization.
 	const result: ConfigFromRawResult = piNative

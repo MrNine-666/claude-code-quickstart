@@ -25,7 +25,7 @@ export type SkillStorageOptions = {
 export type SkillTopology = 'claude-only' | 'codex-only' | 'shared';
 export type SkillTopologyDraft = {readonly cc: boolean; readonly cx: boolean};
 /** Skills 目标：cc = `.claude/skills`；cx = `.agents/skills`（skills CLI 1.7 起 Codex 与 Pi 共用）。 */
-export type SkillAgentTargets = Readonly<{readonly cc: boolean; readonly cx: boolean}>;
+export type SkillAgentTargets = Readonly<{readonly cc: boolean; readonly cx: boolean; readonly agy?: boolean}>;
 
 export type SkillStorageInspection = {
 	readonly name: string;
@@ -334,6 +334,25 @@ export function preferredSkillContentPath(value: SkillStorageInspection): string
 	return value.canonicalValid ? value.canonicalPath : value.claudeValid ? value.claudePath : undefined;
 }
 
+/** Antigravity App/CLI 共用的唯一物理安装目标。 */
+export function agySkillPath(name: string, options: SkillStorageOptions = {}): string {
+	return join(options.homeDir ?? resolveHome(), '.gemini', 'config', 'skills', name);
+}
+
+/** 只核对本次同名路径的依赖，不补录安装事实；断链也按 readlink 识别。 */
+export async function agyUsesCanonical(name: string, options: SkillStorageOptions = {}): Promise<boolean> {
+	const path = agySkillPath(name, options);
+	if (!(await lstatIfPresent(path))?.isSymbolicLink()) return false;
+	const target = resolve(path, '..', await readlink(path));
+	const canonical = skillStoragePaths(name, options).canonicalPath;
+	if (comparablePath(target) === comparablePath(canonical)) return true;
+	try {
+		return comparablePath(await realpath(path)) === comparablePath(await realpath(canonical));
+	} catch {
+		return false;
+	}
+}
+
 export async function createSkillSnapshot(sourcePath: string, name: string, options: SkillStorageOptions = {}): Promise<SkillSnapshot> {
 	if (!isSafeSkillName(name)) {
 		throw new Error('Skill 名称不能安全映射到快照目录');
@@ -346,7 +365,7 @@ export async function createSkillSnapshot(sourcePath: string, name: string, opti
 
 	const parent = resolve(options.tempDir ?? tmpdir());
 	const paths = skillStoragePaths(name, options);
-	for (const target of [paths.claudePath, paths.canonicalPath]) {
+	for (const target of [paths.claudePath, paths.canonicalPath, agySkillPath(name, options)]) {
 		const resolvedTarget = resolve(target);
 		if (containedBy(resolvedTarget, parent) || containedBy(parent, resolvedTarget)) {
 			throw new Error('Skill 快照目录不得与 Claude/Codex 安装树重叠');

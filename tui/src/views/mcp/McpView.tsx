@@ -12,6 +12,7 @@ import {
 	loadMcpRowsActionAsync,
 	moveMcpGridCursor,
 	removeMcpServerAction,
+	toggleDraftOf,
 	submitMcpFormAction,
 	validateMcpJsonAction,
 	type McpFormModel,
@@ -37,7 +38,7 @@ export default function McpView({active, onSubModeChange, onExitToNav}: McpViewP
 	const [rows, setRows] = useState<readonly McpViewRow[]>([]);
 	const [selected, setSelected] = useState(0);
 	const [screen, setScreen] = useState<McpScreen>({kind: 'list'});
-	const [toggleDraft, setToggleDraft] = useState<McpToggleDraft>({cc: false, cx: false, pi: false});
+	const [toggleDraft, setToggleDraft] = useState<McpToggleDraft>({cc: false, cx: false, pi: false, agy: false});
 	const [toggleIndex, setToggleIndex] = useState(0);
 	const safeSelected = rows.length === 0 ? 0 : Math.min(selected, rows.length - 1);
 	const current = rows[safeSelected] ?? null;
@@ -116,11 +117,7 @@ export default function McpView({active, onSubModeChange, onExitToNav}: McpViewP
 			onMoveHorizontal={direction => setSelected(previous => moveMcpGridCursor(previous, rows.length, direction))}
 			onOpenToggle={() => {
 				if (!current) return;
-				setToggleDraft({
-					cc: current.injectByAgent.cc.active,
-					cx: current.injectByAgent.cx.active,
-					pi: current.injectByAgent.pi.active
-				});
+				setToggleDraft(toggleDraftOf(current));
 				setToggleIndex(0);
 				setScreen({kind: 'select-toggle-target', serverId: current.Id});
 			}}

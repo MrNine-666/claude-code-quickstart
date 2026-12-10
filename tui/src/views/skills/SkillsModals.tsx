@@ -1,7 +1,7 @@
 import React from 'react';
 import {TextAttributes} from '@opentui/core';
 import {Modal, ThemedScrollbox} from '../../components/index.js';
-import {storageRootsOf, type InstalledSkillItem} from '../../core/skills-installed.js';
+import {skillMutationProjections, storageRootsOf, type InstalledSkillItem} from '../../core/skills-installed.js';
 import {
 	agentTargetsOfDraft,
 	managedAgentTargetsOfItem,
@@ -46,7 +46,7 @@ export function SkillsUninstallConfirm({view}: {readonly view: SkillsViewState})
 		3,
 		Math.min(
 			12,
-			targets.reduce((count, item) => count + item.projections.length + 2, 0)
+			targets.reduce((count, item) => count + skillMutationProjections(item).length + 2, 0)
 		)
 	);
 	return (
@@ -63,7 +63,7 @@ export function SkillsUninstallConfirm({view}: {readonly view: SkillsViewState})
 									<text fg={colors.text} attributes={TextAttributes.BOLD}>
 										{`${target.name}（${provenanceLabel(target)}）`}
 									</text>
-									{target.projections.map(projection => (
+									{skillMutationProjections(target).map(projection => (
 										<text key={projection.path} fg={colors.muted}>
 											{`${storageRootLabel(projection.root)}：${projection.path}`}
 										</text>
@@ -84,15 +84,17 @@ export function SkillsUninstallConfirm({view}: {readonly view: SkillsViewState})
 export function SkillsTopologyConfirmModal({view}: {readonly view: SkillsViewState}) {
 	// 确认态读取快照实例，不按 cursor 重查，避免刷新后打到同名另一来源（R2）。
 	const current = pendingInstance(view) ?? selectedInstalled(view);
-	const currentTargets = current ? managedAgentTargetsOfItem(current) : {cc: false, cx: false};
+	const currentTargets = current ? managedAgentTargetsOfItem(current) : {cc: false, cx: false, agy: false};
 	const target = agentTargetsOfDraft(view.installDraft);
 	const addedTargets = {
 		cc: target.cc && !currentTargets.cc,
-		cx: target.cx && !currentTargets.cx
+		cx: target.cx && !currentTargets.cx,
+		agy: Boolean(target.agy) && !currentTargets.agy
 	};
 	const removedTargets = {
 		cc: currentTargets.cc && !target.cc,
-		cx: currentTargets.cx && !target.cx
+		cx: currentTargets.cx && !target.cx,
+		agy: currentTargets.agy && !target.agy
 	};
 	const migrating = Boolean(current && storageRootsOf(current).includes('codex') && (target.cc || target.cx));
 	return (
@@ -112,7 +114,6 @@ export function SkillsTopologyConfirmModal({view}: {readonly view: SkillsViewSta
 				{agentTargetsLabel(removedTargets) !== '无目标' ? (
 					<text fg={colors.warning}>{`本次移除：${agentTargetsLabel(removedTargets)}`}</text>
 				) : null}
-				<text fg={colors.warning}>已有内容会先安全备份；新目标验证成功后才替换，失败时会保留或恢复原安装。</text>
 				{migrating ? <text fg={colors.warning}>检测到旧版安装，应用后会迁移到当前支持的位置。</text> : null}
 			</box>
 		</Modal>
@@ -170,7 +171,7 @@ export function SkillsInstallTargetModal({view}: {readonly view: SkillsViewState
 				{targetOrder.map(target => {
 					const checked = Boolean(view.installDraft[target]);
 					const focused = target === selected;
-					const readonly = isManage ? managedTargetReadonly(managed) : target === 'cx';
+					const readonly = isManage ? managedTargetReadonly(managed) : target === 'cx' && view.installDraft.cc;
 					const stateLabel = isManage ? managedTargetLabel(checked) : readonly ? '● 安装' : checked ? '● 安装' : '○ 不安装';
 					return (
 						<box key={target} flexDirection="row">

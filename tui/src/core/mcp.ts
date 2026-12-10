@@ -17,11 +17,23 @@ import {
 	removePiMcpOverride,
 	removePiMcpOverrideRecord,
 	buildPiMcpServerEntry,
+	projectPiMcpEntry,
 	validatePiMcpServer,
 	writePiMcpOverride,
 	type PiMcpNativeFact
 } from './pi-mcp-adapter.js';
 import {definitionHash, loadVault, saveVault, withVaultLock, type McpVault, type McpVaultServerEntry} from './mcp-vault.js';
+import {
+	AGY_MCP_NOT_DETECTED,
+	agyMcpDetected,
+	agyMcpToShared,
+	isAgyMcpActive,
+	readAgyMcpConfig,
+	sharedToAgyMcp,
+	validateAgyMcpServer,
+	writeAgyMcpServer,
+	writeAgyMcpServers
+} from './agy-mcp.js';
 
 export type McpServerStatus = 'Custom' | 'Active' | 'Disabled' | 'Missing' | 'Unknown' | 'Unsupported';
 
@@ -165,7 +177,9 @@ function syncRuntimeMcpToVault(agentContext: AgentContext): void {
 				? readCodexMcpServers()
 				: agentContext === 'pi'
 					? readPiRuntimeServers()
-					: (readClaudeJson().mcpServers ?? {});
+					: agentContext === 'agy'
+						? readAgySharedServers()
+						: (readClaudeJson().mcpServers ?? {});
 		const contractServers = loadMcpContract().servers;
 		const meta = loadVault();
 		let vaultChanged = false;
@@ -222,6 +236,82 @@ function readPiRuntimeServers(): Record<string, Record<string, unknown>> {
 	return result.ok ? {...result.document.mcpServers} : {};
 }
 
+function readAgyRuntimeServers(): Record<string, Record<string, unknown>> {
+	const result = readAgyMcpConfig();
+	return result.ok ? {...result.data.mcpServers} : {};
+}
+
+/** 可补录的 Antigravity 条目（已转为共享方言）；无效或含未知字段的原生条目不进入 vault。 */
+function readAgySharedServers(
+	servers: Readonly<Record<string, Record<string, unknown>>> = readAgyRuntimeServers()
+): Record<string, Record<string, unknown>> {
+	const result: Record<string, Record<string, unknown>> = {};
+	for (const [id, entry] of Object.entries(servers)) {
+		const shared = agyMcpToShared(entry);
+		if (shared.ok) result[id] = shared.data;
+	}
+	return result;
+}
+
+/** 共享定义 → Antigravity 原生 entry；args/url 内嵌凭据类型不把 vault 凭据补进 env/headers。 */
+function agyEntryFor(serverId: string, config: Record<string, unknown>, credentials: Readonly<Record<string, string>>) {
+	const type = loadMcpContract().servers[serverId]?.CredentialType ?? '';
+	return sharedToAgyMcp(config, credentials, !['args-token', 'args-multi', 'url-embedded'].includes(type));
+}
+
+function agyInjectState(
+	read: ReturnType<typeof readAgyMcpConfig>,
+	serverId: string,
+	shared: Record<string, unknown> | undefined,
+	credentials: Readonly<Record<string, string>>
+): McpAgentInjectState {
+	if (!read.ok) return {active: false, disabled: false, supported: false, reason: read.error};
+	const native = read.data.mcpServers[serverId];
+	if (native) {
+		const error = validateAgyMcpServer(native);
+		if (error) return {active: false, disabled: false, supported: false, reason: `Antigravity 原生条目无效：${error}`};
+		const active = isAgyMcpActive(native);
+		return {active, disabled: !active, supported: true};
+	}
+	const built = shared ? agyEntryFor(serverId, shared, credentials) : undefined;
+	return built && !built.ok
+		? {active: false, disabled: false, supported: false, reason: built.error}
+		: {active: false, disabled: true, supported: true};
+}
+
+/** Antigravity 开关写入会被拒绝的原因（导入预检与启停同序）；可写返回 undefined。 */
+export function agyToggleBlocker(serverId: string): string | undefined {
+	if (!agyMcpDetected()) return AGY_MCP_NOT_DETECTED;
+	const read = readAgyMcpConfig();
+	if (!read.ok) return read.error;
+	const native = read.data.mcpServers[serverId];
+	if (native) {
+		const error = validateAgyMcpServer(native);
+		return error ? `Antigravity 原生条目无效：${error}` : undefined;
+	}
+	const entry = loadVault().servers[serverId];
+	if (!entry?.config) return '共享定义不存在';
+	const built = agyEntryFor(serverId, entry.config, normalizeCredentials(entry));
+	return built.ok ? undefined : built.error;
+}
+
+export type AgyProjection =
+	| {readonly kind: 'replace' | 'add-disabled' | 'not-detected'}
+	| {readonly kind: 'skip' | 'blocked'; readonly reason: string};
+
+/**
+ * 编辑保存/契约导入投影到 Antigravity 的预期动作：不支持的字段写入时删除；连接方式不支持时 skip
+ * （该侧不写入，已有条目保持不变）；文件不可读即 blocked；未检测到 Antigravity 时不投影。
+ */
+export function agyProjectionOf(serverId: string, config: Record<string, unknown>): AgyProjection {
+	if (!agyMcpDetected()) return {kind: 'not-detected'};
+	const read = readAgyMcpConfig();
+	if (!read.ok) return {kind: 'blocked', reason: read.error};
+	const built = agyEntryFor(serverId, config, {});
+	if (!built.ok) return {kind: 'skip', reason: built.error};
+	return Object.hasOwn(read.data.mcpServers, serverId) ? {kind: 'replace'} : {kind: 'add-disabled'};
+}
+
 function isPiServerDisabled(config: Record<string, unknown> | undefined): boolean {
 	return config?.enabled === false;
 }
@@ -246,9 +336,8 @@ function hasRuntimeCredentials(config: Record<string, unknown> | undefined): boo
 
 /** 计算所有 MCP Server 状态（Custom/Active/Disabled/Missing/Unknown，按优先级排序）。 */
 export function computeStatus(agentContext: AgentContext = 'cc'): McpStatusRow[] {
-	if (agentContext === 'agy') throw new Error('Antigravity 共享 MCP 尚未接入');
-	if (agentContext === 'pi') {
-		return computePiStatus();
+	if (agentContext === 'pi' || agentContext === 'agy') {
+		return computeSharedSideStatus(agentContext);
 	}
 
 	syncRuntimeMcpToVault(agentContext);
@@ -309,9 +398,10 @@ export function computeStatus(agentContext: AgentContext = 'cc'): McpStatusRow[]
 	return results;
 }
 
-function computePiStatus(): McpStatusRow[] {
+/** Pi/Antigravity 单侧状态：由共享投影派生（不支持时带原因）。 */
+function computeSharedSideStatus(side: 'pi' | 'agy'): McpStatusRow[] {
 	return computeSharedStatus().map(row => {
-		const pi = row.injectByAgent.pi;
+		const pi = row.injectByAgent[side];
 		const status: McpServerStatus = !pi.supported ? 'Unsupported' : pi.active ? 'Active' : 'Disabled';
 		return {
 			Id: row.Id,
@@ -340,11 +430,13 @@ export function computeSharedStatus(): readonly McpSharedRow[] {
 	const claudeServers = readClaudeJson().mcpServers ?? {};
 	const codexServers = readCodexMcpServers();
 	const piServers = readPiRuntimeServers();
+	const agyRead: ReturnType<typeof readAgyMcpConfig> = agyMcpDetected() ? readAgyMcpConfig() : {ok: false, error: AGY_MCP_NOT_DETECTED};
+	const agyServers = agyRead.ok ? agyRead.data.mcpServers : {};
 	const piFact = currentPiMcpNativeFact();
 	const contractServers = loadMcpContract().servers;
 
 	// Runtime-only 定义补入 vault；刷新不能覆盖用户保存的共享定义。
-	backupRuntimeToVault(claudeServers, codexServers, piServers, contractServers);
+	backupRuntimeToVault(claudeServers, codexServers, piServers, contractServers, readAgySharedServers(agyServers));
 
 	const vault = loadVault();
 	const metaServers = vault.servers ?? {};
@@ -353,6 +445,7 @@ export function computeSharedStatus(): readonly McpSharedRow[] {
 		...Object.keys(claudeServers),
 		...Object.keys(codexServers),
 		...Object.keys(piServers),
+		...Object.keys(agyServers),
 		...Object.keys(metaServers)
 	]);
 
@@ -404,7 +497,7 @@ export function computeSharedStatus(): readonly McpSharedRow[] {
 				cc: {...cc, supported: true},
 				cx,
 				pi,
-				agy: {active: false, disabled: false, supported: false, reason: 'Antigravity 共享 MCP 尚未接入'}
+				agy: agyInjectState(agyRead, id, metaEntry?.config, normalizeCredentials(metaEntry))
 			}
 		});
 	}
@@ -424,14 +517,15 @@ function backupRuntimeToVault(
 	claudeServers: Record<string, Record<string, unknown>>,
 	codexServers: Record<string, Record<string, unknown>>,
 	piServers: Record<string, Record<string, unknown>>,
-	contractServers: Record<string, McpServerDefinition>
+	contractServers: Record<string, McpServerDefinition>,
+	agySharedServers: Record<string, Record<string, unknown>> = {}
 ): void {
 	withVaultLock(() => {
 		const meta = loadVault();
 		let changed = false;
 
-		// Claude 优先，其次 Codex，最后 Pi：先展开 Pi，再 Codex，最后 Claude（后展开胜出）。
-		for (const [id, config] of Object.entries({...piServers, ...codexServers, ...claudeServers})) {
+		// Claude 优先，其次 Codex、Pi，Antigravity（已转共享方言）最低：后展开胜出。
+		for (const [id, config] of Object.entries({...agySharedServers, ...piServers, ...codexServers, ...claudeServers})) {
 			if (!config || typeof config !== 'object' || Array.isArray(config)) {
 				continue;
 			}
@@ -449,7 +543,13 @@ function backupRuntimeToVault(
 
 /** 导出前把三侧 runtime-only id 补入 vault：只补缺、不覆盖，也不写任何 runtime。 */
 export function backfillRuntimeMcpToVault(): void {
-	backupRuntimeToVault(readClaudeJson().mcpServers ?? {}, readCodexMcpServers(), readPiRuntimeServers(), loadMcpContract().servers);
+	backupRuntimeToVault(
+		readClaudeJson().mcpServers ?? {},
+		readCodexMcpServers(),
+		readPiRuntimeServers(),
+		loadMcpContract().servers,
+		readAgySharedServers()
+	);
 }
 
 export type McpServerDetail = {
@@ -464,7 +564,6 @@ export type McpServerDetail = {
 
 /** 收集单个 MCP Server 的详情（契约定义 + 当前 config + vault + permission）。 */
 export function getServerDetail(serverId: string, agentContext: AgentContext = 'cc'): McpServerDetail {
-	if (agentContext === 'agy') throw new Error('Antigravity 共享 MCP 尚未接入');
 	const contract = loadMcpContract();
 	const definition = contract.servers[serverId] ?? null;
 	const runtimeServers = agentContext === 'cx' ? readCodexMcpServers() : agentContext === 'cc' ? (readClaudeJson().mcpServers ?? {}) : {};
@@ -475,7 +574,9 @@ export function getServerDetail(serverId: string, agentContext: AgentContext = '
 	const config =
 		agentContext === 'pi'
 			? (piRuntimeServers[serverId] ?? vaultEntry?.config ?? null)
-			: (runtimeServers[serverId] ?? vaultEntry?.config ?? piRuntimeServers[serverId] ?? null);
+			: agentContext === 'agy'
+				? (readAgyRuntimeServers()[serverId] ?? vaultEntry?.config ?? null)
+				: (runtimeServers[serverId] ?? vaultEntry?.config ?? piRuntimeServers[serverId] ?? null);
 
 	const settings = readSettings();
 	const allow = agentContext === 'cc' ? ((settings.permissions as {allow?: string[]} | undefined)?.allow ?? []) : [];
@@ -609,7 +710,7 @@ function readSettingsForWrite(): {settings: Record<string, unknown>; allow: stri
 
 /** 禁用 MCP Server（Claude：备份到 vault → 移除 .claude.json + permission；Codex：写 enabled=false）。 */
 export function disableServer(serverId: string, agentContext: AgentContext = 'cc'): McpActionResult {
-	if (agentContext === 'agy') return {Success: false, ServerId: serverId, Status: 'Unsupported: Antigravity 共享 MCP 尚未接入'};
+	if (agentContext === 'agy') return setAgyServerActive(serverId, false);
 	if (agentContext === 'pi') {
 		syncRuntimeMcpToVault(agentContext);
 		return writePiServerOverride(serverId, false);
@@ -686,7 +787,7 @@ function disableClaudeServer(serverId: string): McpActionResult {
 
 /** 启用 MCP Server（Claude：从 vault 恢复 config + permission；Codex：写/恢复 [mcp_servers.<id>]）。 */
 export function enableServer(serverId: string, agentContext: AgentContext = 'cc'): McpActionResult {
-	if (agentContext === 'agy') return {Success: false, ServerId: serverId, Status: 'Unsupported: Antigravity 共享 MCP 尚未接入'};
+	if (agentContext === 'agy') return setAgyServerActive(serverId, true);
 	if (agentContext === 'pi') {
 		syncRuntimeMcpToVault(agentContext);
 		return writePiServerOverride(serverId, true);
@@ -791,11 +892,45 @@ function enableClaudeServer(serverId: string): McpActionResult {
 	});
 }
 
+/**
+ * Antigravity 单侧启停：已有条目只增删 disabled（其他字段原样保留）；缺失条目从共享定义投影写入，
+ * 禁用时同 Codex/Pi 写入禁用投影。App/CLI 共用同一文件。
+ */
+function setAgyServerActive(serverId: string, active: boolean): McpActionResult {
+	const blocker = agyToggleBlocker(serverId);
+	const read = readAgyMcpConfig();
+	const native = read.ok ? read.data.mcpServers[serverId] : undefined;
+	if (blocker) return {Success: false, ServerId: serverId, Status: `Unsupported: ${blocker}`};
+	syncRuntimeMcpToVault('agy');
+	return withVaultLock(() => {
+		let entry: Record<string, unknown>;
+		if (native) {
+			const {disabled: _disabled, ...rest} = native;
+			void _disabled;
+			entry = active ? rest : {...rest, disabled: true};
+		} else {
+			const vaultEntry = loadVault().servers[serverId];
+			const built = vaultEntry?.config ? agyEntryFor(serverId, vaultEntry.config, normalizeCredentials(vaultEntry)) : undefined;
+			if (!built?.ok) return {Success: false, ServerId: serverId, Status: built ? `Unsupported: ${built.error}` : 'Error'};
+			entry = active ? built.data : {...built.data, disabled: true};
+		}
+		const written = writeAgyMcpServer(serverId, entry);
+		return written.ok
+			? {Success: true, ServerId: serverId, Status: active ? 'Active' : 'Disabled'}
+			: {Success: false, ServerId: serverId, Status: written.error};
+	});
+}
+
 /** 删除 MCP Server（confirmed=false 返回 NeedConfirmation，由调用方确认）。 */
 export function removeServer(serverId: string, confirmed = false, agentContext: AgentContext = 'cc'): McpActionResult {
-	if (agentContext === 'agy') return {Success: false, ServerId: serverId, Status: 'Unsupported: Antigravity 共享 MCP 尚未接入'};
 	if (!confirmed) {
 		return {Success: false, ServerId: serverId, Status: 'NeedConfirmation'};
+	}
+
+	// 同 Pi：单侧移除保留禁用的原生条目，不删共享定义。
+	if (agentContext === 'agy') {
+		const result = setAgyServerActive(serverId, false);
+		return result.Success ? {...result, Status: 'Removed'} : result;
 	}
 
 	if (agentContext === 'pi') {
@@ -811,19 +946,20 @@ function piServerInputs(serverId: string): {
 	definition: McpServerDefinition | null;
 	config: Record<string, unknown> | null;
 	credentials: Readonly<Record<string, string>>;
+	nativeConfig: boolean;
 } {
 	const base = loadMcpContract().servers[serverId];
 	const definition = base ? resolveEffectiveDefinition(base, 'pi') : null;
 	const entry = loadVault().servers[serverId];
 	const native = readPiRuntimeServers()[serverId];
-	// Native endpoint/credentials win over another Agent's same-id vault backup.
+	// Native endpoint/credentials win over another Agent's same-id vault backup; native fields are kept as-is.
 	const config = native ?? entry?.config ?? null;
-	return {definition, config, credentials: native ? {} : normalizeCredentials(entry)};
+	return {definition, config, credentials: native ? {} : normalizeCredentials(entry), nativeConfig: Boolean(native)};
 }
 
 function writePiServerOverride(serverId: string, enabled: boolean): McpActionResult {
-	const {definition, config, credentials} = piServerInputs(serverId);
-	return writePiMcpOverride(serverId, enabled, definition, config, credentials);
+	const {definition, config, credentials, nativeConfig} = piServerInputs(serverId);
+	return writePiMcpOverride(serverId, enabled, definition, config, credentials, {nativeConfig});
 }
 
 /** 导入预检：Pi 开关写入会被拒绝的脱敏原因（与 writePiMcpOverride 同序）；可写返回 undefined。 */
@@ -834,12 +970,14 @@ export function piToggleBlocker(serverId: string): string | undefined {
 	const existing = readPiRuntimeServers()[serverId];
 	const existingError = existing ? validatePiMcpServer(serverId, existing) : undefined;
 	if (existingError) return `Pi MCP 现有条目无效：${existingError}`;
-	return validatePiMcpServer(serverId, buildPiMcpServerEntry(definition, config, credentials));
+	if (existing) return validatePiMcpServer(serverId, buildPiMcpServerEntry(definition, config, credentials));
+	const projected = projectPiMcpEntry(serverId, definition, config, credentials);
+	return projected.ok ? undefined : projected.error;
 }
 
 function removePiServerOverride(serverId: string): McpActionResult {
-	const {definition, config, credentials} = piServerInputs(serverId);
-	return removePiMcpOverride(serverId, definition, config, credentials);
+	const {definition, config, credentials, nativeConfig} = piServerInputs(serverId);
+	return writePiMcpOverride(serverId, false, definition, config, credentials, {nativeConfig});
 }
 
 export async function detectPiMcpStatus(exec: typeof execCommand = execCommand): Promise<PiMcpNativeFact> {
@@ -861,9 +999,27 @@ function ensurePiNativeMcpEntries(): void {
 	}
 }
 
+/**
+ * 打开页面时把共享库中 Antigravity 缺失且可表达的定义以 disabled:true 补写（同 Codex/Pi 的禁用投影）；
+ * 已有条目一律不改，不可表达的保持缺失，文件不可读时不写。
+ */
+function ensureAgyMcpEntries(): void {
+	if (!agyMcpDetected()) return;
+	const read = readAgyMcpConfig();
+	if (!read.ok) return;
+	const missing: Record<string, Record<string, unknown>> = {};
+	for (const [serverId, entry] of Object.entries(loadVault().servers ?? {})) {
+		if (Object.hasOwn(read.data.mcpServers, serverId) || !entry?.config) continue;
+		const built = agyEntryFor(serverId, entry.config, normalizeCredentials(entry));
+		if (built.ok) missing[serverId] = {...built.data, disabled: true};
+	}
+	writeAgyMcpServers(missing);
+}
+
 export async function computeSharedStatusAsync(exec: typeof execCommand = execCommand): Promise<readonly McpSharedRow[]> {
 	await detectPiMcpNative(exec);
 	ensurePiNativeMcpEntries();
+	ensureAgyMcpEntries();
 	return computeSharedStatus();
 }
 
@@ -957,7 +1113,7 @@ export function persistMcpServer(
 	definitionHashValue: string,
 	agentContext: AgentContext = 'cc'
 ): McpActionResult {
-	if (agentContext === 'agy') return {Success: false, ServerId: serverId, Status: 'Unsupported: Antigravity 共享 MCP 尚未接入'};
+	if (agentContext === 'agy') return persistAgyMcpServer(serverId, config, credentials, definitionHashValue);
 	if (agentContext === 'pi') {
 		const base = loadMcpContract().servers[serverId];
 		const definition = base ? resolveEffectiveDefinition(base, 'pi') : null;
@@ -972,6 +1128,26 @@ export function persistMcpServer(
 	return agentContext === 'cx'
 		? persistCodexMcpServer(serverId, config, credentials, definitionHashValue)
 		: persistClaudeMcpServer(serverId, config, credentials, definitionHashValue);
+}
+
+/** 同 Pi 直接保存：先写 Antigravity（保留本机开关，缺失写禁用），成功后更新共享定义。 */
+function persistAgyMcpServer(
+	serverId: string,
+	config: Record<string, unknown>,
+	credentials: Record<string, string>,
+	definitionHashValue: string
+): McpActionResult {
+	if (!agyMcpDetected()) return {Success: false, ServerId: serverId, Status: `Unsupported: ${AGY_MCP_NOT_DETECTED}`};
+	const read = readAgyMcpConfig();
+	if (!read.ok) return {Success: false, ServerId: serverId, Status: `Unsupported: ${read.error}`};
+	const built = agyEntryFor(serverId, config, credentials);
+	if (!built.ok) return {Success: false, ServerId: serverId, Status: `Unsupported: ${built.error}`};
+	const existing = read.data.mcpServers[serverId];
+	const active = Boolean(existing) && isAgyMcpActive(existing);
+	const written = writeAgyMcpServer(serverId, active ? built.data : {...built.data, disabled: true});
+	if (!written.ok) return {Success: false, ServerId: serverId, Status: written.error};
+	persistSharedDefinition(serverId, config, credentials, definitionHashValue);
+	return {Success: true, ServerId: serverId, Status: active ? 'Active' : 'Disabled'};
 }
 
 /** 只写 Codex runtime：替换配置并保留本地 activation，缺失写 enabled:false。返回是否开启。 */
@@ -1065,11 +1241,14 @@ export function persistSharedDefinition(
 		if (createOnly) {
 			const pi = readPiMcpConfig();
 			if (!pi.ok) return {Success: false, ServerId: serverId, Status: `Unsupported: ${pi.detail}`};
+			const agy = readAgyMcpConfig();
+			if (!agy.ok) return {Success: false, ServerId: serverId, Status: `Unsupported: ${agy.error}`};
 			if (
 				Object.hasOwn(loadVault().servers, serverId) ||
 				Object.hasOwn(readClaudeJson().mcpServers ?? {}, serverId) ||
 				Object.hasOwn(readCodexMcpServers(), serverId) ||
-				Object.hasOwn(pi.document.mcpServers, serverId)
+				Object.hasOwn(pi.document.mcpServers, serverId) ||
+				Object.hasOwn(agy.data.mcpServers, serverId)
 			) {
 				return {Success: false, ServerId: serverId, Status: 'Server ID 已存在，请使用编辑'};
 			}
@@ -1081,16 +1260,21 @@ export function persistSharedDefinition(
 		backupMcpToVault(meta, serverId, nextConfig, credentials, meta.servers[serverId]?.permissions ?? [], definitionHashValue);
 		saveVault(meta);
 		const piServers = readPiRuntimeServers();
-		if (!Object.hasOwn(piServers, serverId) && currentPiMcpNativeFact().supported) {
-			const piDefinition = loadMcpContract().servers[serverId];
-			const piResult = writePiMcpOverride(
-				serverId,
-				false,
-				piDefinition ? resolveEffectiveDefinition(piDefinition, 'pi') : null,
-				nextConfig,
-				credentials
-			);
-			if (!piResult.Success) return piResult;
+		const piFact = currentPiMcpNativeFact();
+		if (!Object.hasOwn(piServers, serverId) && piFact.supported) {
+			const baseDefinition = loadMcpContract().servers[serverId];
+			const piDefinition = baseDefinition ? resolveEffectiveDefinition(baseDefinition, 'pi') : null;
+			// 连接方式不支持时 Pi 侧不写入；不支持的字段由投影删除。
+			if (!piMcpUnsupportedReason(piFact, piDefinition, nextConfig, serverId)) {
+				const piResult = writePiMcpOverride(serverId, false, piDefinition, nextConfig, credentials);
+				if (!piResult.Success) return piResult;
+			}
+		}
+		// 新增缺失投影默认关闭（仅检测到 Antigravity 且连接方式可表达时）。
+		const agyNew = createOnly && agyMcpDetected() ? agyEntryFor(serverId, nextConfig, credentials) : undefined;
+		if (agyNew?.ok) {
+			const written = writeAgyMcpServer(serverId, {...agyNew.data, disabled: true});
+			if (!written.ok) return {Success: false, ServerId: serverId, Status: written.error};
 		}
 		return {Success: true, ServerId: serverId, Status: 'Saved'};
 	});
@@ -1110,6 +1294,9 @@ export function syncSharedDefinition(
 	if (unreadable) return unreadable;
 	const piBlocker = piProjectionBlocker(serverId, config, true);
 	if (piBlocker) return {Success: false, ServerId: serverId, Status: piBlocker};
+	// 不支持的字段在写入各侧时删除，连接方式不支持时该侧不写入；只有文件不可读才拒绝保存。
+	const agy = agyProjectionOf(serverId, config);
+	if (agy.kind === 'blocked') return {Success: false, ServerId: serverId, Status: `Unsupported: ${agy.reason}`};
 
 	const sharedResult = persistSharedDefinition(serverId, config, credentials, definitionHashValue);
 	if (!sharedResult.Success) return sharedResult;
@@ -1117,8 +1304,8 @@ export function syncSharedDefinition(
 }
 
 /**
- * 共享定义投影到 Pi 前的拒绝原因：已有 Pi 条目（includeMissing 时还含能力可用的缺失条目）必须能表达新配置。
- * 本机不合规的旧条目会被替换，不是拒绝理由。
+ * 共享定义投影到 Pi 前的拒绝原因：仅文件不可读或已有条目但 Pi 能力不可用。
+ * 不支持的字段在写入时删除、连接方式不支持时 Pi 侧不写入，均不是拒绝理由；不合规旧条目会被替换。
  */
 export function piProjectionBlocker(serverId: string, config: Record<string, unknown>, includeMissing: boolean): string | undefined {
 	const native = readPiMcpConfig();
@@ -1128,7 +1315,7 @@ export function piProjectionBlocker(serverId: string, config: Record<string, unk
 	const baseDefinition = loadMcpContract().servers[serverId];
 	const piDefinition = baseDefinition ? resolveEffectiveDefinition(baseDefinition, 'pi') : null;
 	const reason = piMcpUnsupportedReason(fact, piDefinition, config, serverId);
-	return reason ? piMcpUnsupportedStatus(reason, serverId, piDefinition, config) : undefined;
+	return reason && reason !== 'definition-not-expressible' ? piMcpUnsupportedStatus(reason, serverId, piDefinition, config) : undefined;
 }
 
 /** 投影前校验各 Agent 目标文件可读；任一损坏即拒绝，调用方不得写任何目标。 */
@@ -1161,6 +1348,8 @@ export function checkRuntimeTargetsReadable(serverId: string): McpActionResult |
 	if (!native.ok) return {Success: false, ServerId: serverId, Status: `Unsupported: ${native.detail}`};
 	const override = readPiMcpAdapterOverride();
 	if (!override.ok) return {Success: false, ServerId: serverId, Status: `Unsupported: ${override.detail}`};
+	const agy = readAgyMcpConfig();
+	if (!agy.ok) return {Success: false, ServerId: serverId, Status: `Unsupported: ${agy.error}`};
 	return null;
 }
 
@@ -1190,11 +1379,27 @@ export function projectSharedDefinitionToRuntimes(serverId: string): McpActionRe
 	const baseDefinition = loadMcpContract().servers[serverId];
 	const piDefinition = baseDefinition ? resolveEffectiveDefinition(baseDefinition, 'pi') : null;
 	const piFact = currentPiMcpNativeFact();
-	if (piConfig || (piFact.supported && !piMcpUnsupportedReason(piFact, piDefinition, config, serverId))) {
+	// 连接方式不支持时 Pi 侧不写入（已有条目保持不变）；不支持的字段由投影删除。
+	const piReason = piMcpUnsupportedReason(piFact, piDefinition, config, serverId);
+	if (piReason !== 'definition-not-expressible' && (piConfig || (piFact.supported && !piReason))) {
 		// Legacy `disabled: true` still means off, so replacing it keeps the user's activation.
 		const piActive = Boolean(piConfig) && !isPiServerDisabled(piConfig) && piConfig?.disabled !== true;
 		const piResult = writePiMcpOverride(serverId, piActive, piDefinition, config, credentials, {replaceInvalidExisting: true});
 		if (!piResult.Success) return piResult;
+	}
+
+	// Antigravity（App/CLI 共用）：已有条目整条替换并保留 disabled（含原无效条目）；缺失且可表达时以禁用写入；
+	// 未检测到 Antigravity 时不投影（同 Pi 能力不可用）。
+	if (!agyMcpDetected()) return {Success: true, ServerId: serverId, Status: 'Saved'};
+	const agy = readAgyMcpConfig();
+	if (!agy.ok) return {Success: false, ServerId: serverId, Status: `Unsupported: ${agy.error}`};
+	const agyExisting = agy.data.mcpServers[serverId];
+	// 连接方式不支持时不写入（已有条目保持不变）。
+	const agyEntry = agyEntryFor(serverId, config, credentials);
+	if (agyEntry.ok) {
+		const active = Boolean(agyExisting) && isAgyMcpActive(agyExisting);
+		const written = writeAgyMcpServer(serverId, active ? agyEntry.data : {...agyEntry.data, disabled: true});
+		if (!written.ok) return {Success: false, ServerId: serverId, Status: written.error};
 	}
 
 	return {Success: true, ServerId: serverId, Status: 'Saved'};
@@ -1210,9 +1415,15 @@ export function removeSharedServer(serverId: string, confirmed = false): McpActi
 	}
 
 	return withVaultLock(() => {
+		// 任何删除前确认 Antigravity 文件可读，避免先删其他侧后才发现无法完成。
+		const agy = readAgyMcpConfig();
+		if (!agy.ok) return {Success: false, ServerId: serverId, Status: `Unsupported: ${agy.error}`};
 		// 显式确认全量删除授权清理同名 Pi 原生条目，不受 CCQ ownership 限制。
 		const piCleanup = removePiMcpOverrideRecord(serverId, true);
 		if (!piCleanup.Success) return piCleanup;
+		// Antigravity App/CLI 共用条目同属全量删除范围；OAuth token/缓存不触碰。
+		const agyCleanup = writeAgyMcpServer(serverId, undefined);
+		if (!agyCleanup.ok) return {Success: false, ServerId: serverId, Status: agyCleanup.error};
 
 		// Claude：移除 .claude.json + settings permission。
 		const claudeJson = readClaudeJson();

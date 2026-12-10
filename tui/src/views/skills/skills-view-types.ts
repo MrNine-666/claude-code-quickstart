@@ -53,7 +53,8 @@ export type SkillsViewServices = {
 		item: InstalledSkillItem,
 		target: SkillAgentTargets,
 		onProgress?: ProgressCallback,
-		signal?: AbortSignal
+		signal?: AbortSignal,
+		installed?: readonly InstalledSkillItem[]
 	) => Promise<SkillsAdoptionResult>;
 	readonly updateInstances: (
 		items: readonly InstalledSkillItem[],

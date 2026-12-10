@@ -75,10 +75,11 @@ test('未接入模块明确拒绝 agy，不触碰既有三侧配置', async () =
 	const {createProviderViewAdapter} = await import('../../src/views/provider/provider-view-adapter.js');
 	expect(prompts.saveRules('MUST NOT WRITE', 'agy').ok).toBe(false);
 	expect(() => prompts.getRulesPath('agy')).toThrow('Antigravity');
+	// 共享 MCP 已接入（行为见 agy-mcp.test.ts）：无共享定义的启用失败且不写文件。
 	expect(mcp.enableServer('test', 'agy').Success).toBe(false);
-	expect(mcp.disableServer('test', 'agy').Success).toBe(false);
-	expect(mcp.persistMcpServer('test', {command: 'test'}, {}, '', 'agy').Success).toBe(false);
-	expect(() => skillsAgentOf('agy')).toThrow('Antigravity');
+	expect(existsSync(join(home.path, '.gemini/config/mcp_config.json'))).toBe(false);
+	// 共享 Skills 已接入（行为见 agy-skills.test.ts）：映射到上游原生 selector。
+	expect(skillsAgentOf('agy')).toBe('antigravity-cli');
 	expect((await injectComponent('CodeGraph', 'agy')).success).toBe(false);
 	expect(
 		createProviderViewAdapter('agy')

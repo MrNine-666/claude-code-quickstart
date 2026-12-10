@@ -6,6 +6,7 @@ import {
 	normalizeSkillSourceIdentity,
 	skillSourcesEquivalent,
 	storageRootsOf,
+	skillMutationProjections,
 	type InstalledSkillItem,
 	type SkillProjection,
 	type SkillsStorageRoot
@@ -34,13 +35,14 @@ export type SkillsViewMode =
 export type InstallDraft = Readonly<{
 	readonly cc: boolean;
 	readonly cx: boolean;
+	readonly agy: boolean;
 }>;
 
 /** Skills 页的可见目标顺序；项目目录 Skills 不属于当前页面的目标集合。 */
 export type SkillsInstallTarget = keyof InstallDraft;
-export const SKILLS_INSTALL_TARGET_ORDER: readonly SkillsInstallTarget[] = ['cc', 'cx'];
+export const SKILLS_INSTALL_TARGET_ORDER: readonly SkillsInstallTarget[] = ['cc', 'cx', 'agy'];
 /** 存量管理按官方 agents 目标维护 Claude Code 与 Codex / Pi。 */
-export const SKILLS_MANAGE_TARGET_ORDER: readonly SkillsInstallTarget[] = ['cc', 'cx'];
+export const SKILLS_MANAGE_TARGET_ORDER: readonly SkillsInstallTarget[] = SKILLS_INSTALL_TARGET_ORDER;
 
 export type SearchInstallStatus =
 	| 'available'
@@ -69,7 +71,7 @@ export type SourceReplacementItem = {
 };
 
 // 安装页默认草稿：两个目标都装（cc symlink + cx 本体，Pi 直接读取 `.agents`）。
-const DEFAULT_INSTALL_DRAFT: InstallDraft = {cc: true, cx: true};
+const DEFAULT_INSTALL_DRAFT: InstallDraft = {cc: true, cx: true, agy: false};
 
 export type SkillsHomeLayout = 'flat' | 'grouped';
 
@@ -284,14 +286,15 @@ export function pendingInstance(state: SkillsViewState): InstalledSkillItem | un
 }
 
 export function agentTargetsOfDraft(draft: InstallDraft): SkillAgentTargets {
-	return {cc: draft.cc, cx: draft.cx};
+	return {cc: draft.cc, cx: draft.cx, agy: draft.agy};
 }
 
 /** 管理页 Agent 目标与列表卡片保持同一事实来源：只读 skills list 的 agents。 */
-export function managedAgentTargetsOfItem(item: InstalledSkillItem): SkillAgentTargets {
+export function managedAgentTargetsOfItem(item: InstalledSkillItem): InstallDraft {
 	return {
 		cc: itemAvailableOn(item, 'cc'),
-		cx: itemAvailableOn(item, 'cx')
+		cx: itemAvailableOn(item, 'cx'),
+		agy: itemAvailableOn(item, 'agy')
 	};
 }
 
@@ -406,7 +409,7 @@ export function pendingSourceReplacements(state: SkillsViewState): readonly Sour
 		// 同源视为同一实例更新，不是覆盖；Shared 目标下两个根可能分别由不同来源占用，
 		// 因此按旧实例展开，并携带每个实例实际会被覆盖的目标根投影。
 		return sameName.flatMap(installed => {
-			const projections = installed.projections.filter(projection => targetRoots.includes(projection.root));
+			const projections = skillMutationProjections(installed).filter(projection => targetRoots.includes(projection.root));
 			return !itemMatchesSource(installed, identity.source) && projections.length > 0
 				? [{result, identity, installed, projections}]
 				: [];
@@ -425,13 +428,14 @@ function sourceMatchKey(name: string, sourceIdentity: string): string {
 /** 安装草稿映射到受管存储根；新安装绝不以 `.codex` 为目标（R4）。 */
 export function targetRootsOfDraft(draft: InstallDraft): readonly SkillsStorageRoot[] {
 	const roots: SkillsStorageRoot[] = [];
-	if (draft.cx) {
+	if (draft.cc || draft.cx) {
 		roots.push('agents');
 	}
 
 	if (draft.cc) {
 		roots.push('claude');
 	}
+	if (draft.agy) roots.push('agy');
 
 	return roots;
 }
@@ -614,11 +618,15 @@ export function reduceSkillsViewState(state: SkillsViewState, action: SkillsView
 
 			const target = agentTargetsOfDraft(state.installDraft);
 			const targetTopology = targetTopologyOfDraft(target);
-			if (targetTopology === 'empty') {
+			if (targetTopology === 'empty' && !target.agy) {
 				return {...state, errorText: '至少保留一个安装目标；如需全部删除请取消后按 d 卸载'};
 			}
 
-			if (currentTopologyOfItem(current) === targetTopology && !needsManagedMigration(current, targetTopology)) {
+			if (
+				currentTopologyOfItem(current) === (targetTopology === 'empty' ? undefined : targetTopology) &&
+				itemAvailableOn(current, 'agy') === Boolean(target.agy) &&
+				(targetTopology === 'empty' || !needsManagedMigration(current, targetTopology))
+			) {
 				return {...state, mode: 'list', pendingInstanceId: undefined, errorText: undefined};
 			}
 
@@ -652,12 +660,17 @@ export function reduceSkillsViewState(state: SkillsViewState, action: SkillsView
 				return state;
 			}
 			const current = pendingInstance(state) ?? selectedInstalled(state);
-			const canToggle = state.mode === 'select-install-target' ? target !== 'cx' : Boolean(current?.capabilities.manageAgents);
+			const canToggle =
+				state.mode === 'select-install-target'
+					? target !== 'cx' || !state.installDraft.cc
+					: Boolean(current?.capabilities.manageAgents);
 			if (!canToggle) {
 				return state;
 			}
 
-			return {...state, installDraft: {...state.installDraft, [target]: !state.installDraft[target]}};
+			const installDraft = {...state.installDraft, [target]: !state.installDraft[target]};
+			if (state.mode === 'select-install-target' && installDraft.cc) installDraft.cx = true;
+			return {...state, installDraft};
 		}
 
 		case 'request-update': {
@@ -989,7 +1002,15 @@ function installedFullyConfirmed(
 			item.name === identity.skillName &&
 			item.provenance.kind === 'known' &&
 			item.provenance.identity === targetIdentity &&
-			targetRoots.every(root => storageRootsOf(item).includes(root))
+			targetRoots.every(root =>
+				root === 'claude'
+					? itemAvailableOn(item, 'cc')
+					: root === 'agents'
+						? itemAvailableOn(item, 'cx')
+						: root === 'agy'
+							? itemAvailableOn(item, 'agy')
+							: storageRootsOf(item).includes(root)
+			)
 	);
 }
 

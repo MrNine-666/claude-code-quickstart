@@ -14,7 +14,17 @@ import {
 } from '../../services/mcp-service.js';
 
 export type McpViewRow = McpSharedRow;
-export type McpToggleDraft = Readonly<Record<Exclude<AgentContext, 'agy'>, boolean> & {readonly agy?: boolean}>;
+export type McpToggleDraft = Readonly<Record<AgentContext, boolean>>;
+
+/** 开关弹窗初始草稿：四侧各自的实时状态。 */
+export function toggleDraftOf(row: McpViewRow): McpToggleDraft {
+	return {
+		cc: row.injectByAgent.cc.active,
+		cx: row.injectByAgent.cx.active,
+		pi: row.injectByAgent.pi.active,
+		agy: row.injectByAgent.agy.active
+	};
+}
 
 export const MCP_GRID_COLUMNS = 2;
 export type McpGridDirection = 'up' | 'down' | 'left' | 'right';

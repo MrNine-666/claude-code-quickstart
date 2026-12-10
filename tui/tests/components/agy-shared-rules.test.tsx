@@ -39,7 +39,7 @@ test('真实规则控件：只预览，按文件选择查看；a 打开新增模
 	try {
 		resetToasts();
 		await settle();
-		expect(frame()).toContain('App/CLI 共用');
+		expect(frame()).not.toContain('App/CLI');
 		expect(frame()).toContain('未创建');
 		expect(frame()).toContain('原生将忽略');
 		expect(frame()).toContain('CLI 不支持');

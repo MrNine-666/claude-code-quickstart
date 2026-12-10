@@ -142,7 +142,7 @@ try {
 	await arrow('down'); // Shared App/CLI rules.
 	await act(async () => setup.mockInput.pressEnter());
 	await settle();
-	assert(setup.captureCharFrame().includes('App/CLI 共用'));
+	assert(!setup.captureCharFrame().includes('App/CLI'));
 	assert(setup.captureCharFrame().includes('config/GEMINI.md'));
 	if (process.argv.includes('--capture')) console.log('=== Rules 130x42 ===\n' + setup.captureCharFrame());
 	// 新增模块规则：a 输入文件名 → 创建带 trigger 模板的文件并调用外部应用打开。

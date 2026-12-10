@@ -129,55 +129,6 @@
       "Priority": 6,
       "Recommended": true
     },
-    "ace-tool": {
-      "Name": "ACE Tool",
-      "Description": "代码上下文检索、语义搜索",
-      "McpType": "stdio",
-      "Command": "npx",
-      "Args": [
-        "-y",
-        "ace-tool@latest"
-      ],
-      "CredentialType": "args-multi",
-      "ArgsCredentials": [
-        {
-          "ArgName": "--base-url",
-          "Label": "ACE Backend URL",
-          "Secret": false,
-          "Required": true,
-          "Url": "https://github.com/eastxiaodong/ace-tool"
-        },
-        {
-          "ArgName": "--token",
-          "Label": "ACE Token",
-          "Secret": true,
-          "Required": true
-        }
-      ],
-      "RuntimeDepsRef": "DefaultMcpRuntimeDeps",
-      "Category": "Development",
-      "Priority": 7,
-      "Recommended": false
-    },
-    "mastergo": {
-      "Name": "MasterGo",
-      "Description": "MasterGo 设计稿解析和代码生成 (需团队版)",
-      "McpType": "stdio",
-      "Command": "npx",
-      "Args": [
-        "-y",
-        "@mastergo/magic-mcp",
-        "--url=https://mastergo.com"
-      ],
-      "CredentialType": "args-token",
-      "TokenArg": "--token",
-      "TokenLabel": "MasterGo API Token",
-      "TokenUrl": "https://mastergo.com/help/MG/MCP",
-      "RuntimeDepsRef": "DefaultMcpRuntimeDeps",
-      "Category": "Design",
-      "Priority": 8,
-      "Recommended": false
-    },
     "figma": {
       "Name": "Figma",
       "Description": "Figma 官方设计稿代码生成和变量提取",

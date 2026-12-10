@@ -45,12 +45,14 @@ bun scripts/build.ts --target=windows-x64
 - active 必须由原生 Provider 投影与持久环境唯一完整匹配得出；不使用最近选择记录，不代表 Key 有效或模型可访问。模型使用原生 label，自定义 identity、label 与 `modelName` URI 不混用。
 - `core/config-transfer-agy.ts` 接入既有 registry、预览、merge/skip 与分类事务。供应商分类同时迁移 profile（Key 受凭据选项控制），不导入/激活系统环境；原生文档仅按当前分类投影恢复，profile 目录同分类快照/恢复，不复制 `gcp` 到临时目录，后续失败保留前序成功。
 - `contracts/agy-settings-schema.json` 为官方滚动 schema 的本地快照，随 runtime 内嵌；来源 `https://antigravity.google/schemas/v1/settings.json`。它是静态校验证据，不是原生加载或统一最低版本承诺。
-- agy 全局规则和扩展页明确不可用；MCP/工具接入目标标明未接入/不支持，Skills 不新增安装目标。既有非交互 Provider CLI 保持原范围。
+- `core/agy-mcp.ts` 拥有 App/CLI 共用的 `~/.gemini/config/mcp_config.json` 原生方言：strict 读取、链接拒绝、官方字段 allowlist、`serverUrl`↔`url` 与 `disabled:true` activation；共享列表、编辑、启停、全删与 `agy:mcp` 迁移经 `core/mcp.ts` / `config-transfer-mcp.ts` 接入，规则见 MCP runtime 合同。
+- agy 扩展页明确不可用；工具接入目标标明不支持。Skills 新增 Antigravity 安装目标（App/CLI 共用 `~/.gemini/config/skills`，上游 selector `antigravity-cli`，单独安装时为独立副本）；更新沿用来源级 `skills update`，离线迁移尚未接入。既有非交互 Provider CLI 保持原范围。
 
 Focused 验证（临时 HOME、真实文件和真实 OpenTUI 控件；App probe 仅替换外部进程/网络接口，不接触原生授权）：
 
 ```sh
 bun test tests/core/agy-provider.test.ts tests/core/agy-settings.test.ts tests/core/agy-transfer.test.ts tests/components/agy-settings.test.tsx tests/components/agy-app.test.ts
+bun test tests/core/agy-mcp.test.ts tests/core/agy-mcp-transfer.test.ts tests/components/mcp-agy-shared.test.tsx
 ```
 
 真实 agy 加载、认证及 macOS/Linux 原生运行尚未验证；不可将上述自动化当作原生验收。

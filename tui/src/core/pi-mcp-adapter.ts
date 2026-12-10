@@ -182,6 +182,9 @@ const ADAPTER_ONLY_KEYS = [
 	'protocolVersion',
 	'tasks'
 ];
+// Antigravity 专有字段：仅在共享定义写入 Pi 时删除，不用于判定 Pi 已有条目（Pi 自身忽略未知字段）。
+// 不含 `tools`：Codex 的 tools.<name>.approval_mode 同名，维持既有透传。
+const ANTIGRAVITY_ONLY_KEYS = ['serverUrl', 'authProviderType', 'timeoutSeconds', 'enabledTools', 'disabledTools'];
 const EXPOSURES = ['codemode', 'codemode-deferred', 'deferred', 'direct', 'hidden'];
 const OAUTH_KEYS = ['clientId', 'clientSecret', 'callbackPort', 'callbackUrl', 'scope', 'clientName', 'authServerMetadataUrl'];
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
@@ -303,12 +306,11 @@ export function buildPiMcpServerEntry(
 	return entry;
 }
 
-/** Shared aliases must be valid before projection; native input keeps its stricter schema. */
-export function validatePiMcpSharedServer(
-	serverId: string,
-	config: Record<string, unknown>,
-	definition: McpServerDefinition | null = null
-): string | undefined {
+/**
+ * 共享定义本身的错误（对任何一侧都无效）：矛盾开关别名、冲突 header 别名、args/env/headers 类型错误。
+ * 只有这类错误拒绝保存；某侧不支持的字段在写入该侧时删除。
+ */
+export function validateSharedMcpDefinition(config: Record<string, unknown>): string | undefined {
 	if (
 		Object.hasOwn(config, 'disabled') &&
 		(typeof config.disabled !== 'boolean' || (config.enabled !== undefined && config.enabled !== !config.disabled))
@@ -328,7 +330,47 @@ export function validatePiMcpSharedServer(
 			return 'http_headers 必须是字符串映射，且不能与 headers 冲突';
 		}
 	}
-	return validatePiMcpServer(serverId, buildPiMcpServerEntry(definition, config));
+	for (const key of ['env', 'headers']) {
+		if (config[key] !== undefined && !isStringRecord(config[key])) return `${key} 必须是字符串映射`;
+	}
+	if (config.args !== undefined && (!Array.isArray(config.args) || config.args.some(arg => typeof arg !== 'string')))
+		return 'args 必须是字符串数组';
+	return undefined;
+}
+
+/** 连接与基础字段；其余字段 Pi 不支持时在写入时删除。 */
+const PI_CORE_KEYS = new Set(['command', 'url', 'type', 'args', 'env', 'headers', 'cwd', 'enabled']);
+
+/**
+ * 共享定义 → Pi 原生 entry：Pi 不支持的非连接字段（含 adapter/认证/其他方言字段）静默删除；
+ * 连接方式或 ID 不支持时返回原因（该侧不写入）。
+ */
+export function projectPiMcpEntry(
+	serverId: string,
+	definition: McpServerDefinition | null,
+	config: Record<string, unknown> | null,
+	credentials: Readonly<Record<string, string>> = {}
+): {readonly ok: true; readonly entry: Record<string, unknown>} | {readonly ok: false; readonly error: string} {
+	const entry = buildPiMcpServerEntry(definition, config, credentials);
+	for (const key of ANTIGRAVITY_ONLY_KEYS) delete entry[key];
+	const core = Object.fromEntries(Object.entries(entry).filter(([key]) => PI_CORE_KEYS.has(key)));
+	for (const key of Object.keys(entry)) {
+		if (!PI_CORE_KEYS.has(key) && validatePiMcpServer(serverId, {...core, [key]: entry[key]})) delete entry[key];
+	}
+	const error = validatePiMcpServer(serverId, entry);
+	return error ? {ok: false, error} : {ok: true, entry};
+}
+
+/** 共享定义能否写入 Pi：定义本身错误或连接方式不支持时返回原因。 */
+export function validatePiMcpSharedServer(
+	serverId: string,
+	config: Record<string, unknown>,
+	definition: McpServerDefinition | null = null
+): string | undefined {
+	const shared = validateSharedMcpDefinition(config);
+	if (shared) return shared;
+	const projected = projectPiMcpEntry(serverId, definition, config);
+	return projected.ok ? undefined : projected.error;
 }
 
 export function piMcpUnsupportedReason(
@@ -427,7 +469,8 @@ export function writePiMcpOverride(
 	config: Record<string, unknown> | null,
 	credentials: Readonly<Record<string, string>> = {},
 	// Only shared-definition replacement (edit save / contract import) may overwrite a non-compliant entry.
-	options: {readonly replaceInvalidExisting?: boolean} = {}
+	// nativeConfig: config 是 Pi 已有原生条目（开关），原样保留字段，不按共享定义删除。
+	options: {readonly replaceInvalidExisting?: boolean; readonly nativeConfig?: boolean} = {}
 ): PiMcpMutationResult {
 	const reason = piMcpUnsupportedReason(currentPiMcpNativeFact(), definition, config, serverId);
 	if (reason) return {Success: false, ServerId: serverId, Status: piMcpUnsupportedStatus(reason, serverId, definition, config)};
@@ -440,9 +483,16 @@ export function writePiMcpOverride(
 	if (existingError) {
 		return {Success: false, ServerId: serverId, Status: `Unsupported: Pi MCP 现有条目无效：${existingError}`};
 	}
-	const entry = buildPiMcpServerEntry(definition, config, credentials);
-	const schemaError = validatePiMcpServer(serverId, entry);
-	if (schemaError) return {Success: false, ServerId: serverId, Status: `Unsupported: ${schemaError}`};
+	let entry: Record<string, unknown>;
+	if (options.nativeConfig) {
+		entry = buildPiMcpServerEntry(definition, config, credentials);
+		const schemaError = validatePiMcpServer(serverId, entry);
+		if (schemaError) return {Success: false, ServerId: serverId, Status: `Unsupported: ${schemaError}`};
+	} else {
+		const projected = projectPiMcpEntry(serverId, definition, config, credentials);
+		if (!projected.ok) return {Success: false, ServerId: serverId, Status: `Unsupported: ${projected.error}`};
+		entry = projected.entry;
+	}
 	if (enabled) delete entry.enabled;
 	else entry.enabled = false;
 	const owned = nativeOwnershipDocument(override.document);

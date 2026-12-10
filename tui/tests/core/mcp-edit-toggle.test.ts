@@ -287,7 +287,7 @@ describe('MCP 完整编辑与开关不恢复旧定义', () => {
 		});
 	});
 
-	test('Pi active edit 保留空 Authorization，拒绝坏 args/env/SSE/矛盾别名且不泄漏凭据', () => {
+	test('Pi active edit 保留空 Authorization，拒绝坏 args/env/矛盾别名且不泄漏凭据；SSE 时 Pi 侧不写入', () => {
 		seedPi();
 		const anonymous = {...NEXT, headers: {Authorization: ''}};
 		expect(saveEditedMcpServer(ID, JSON.stringify(anonymous)).ok).toBe(true);
@@ -297,7 +297,6 @@ describe('MCP 完整编辑与开关不恢复旧定义', () => {
 		for (const config of [
 			{...NEXT, args: [1]},
 			{...NEXT, env: {KEY: 1}},
-			{...NEXT, type: 'sse'},
 			{...NEXT, http_headers: {'api-key': 'CONFLICT-TEST-KEY'}},
 			{...NEXT, http_headers: {'api-key': 1}},
 			{...NEXT, disabled: true, enabled: true}
@@ -309,5 +308,25 @@ describe('MCP 完整编辑与开关不恢复旧定义', () => {
 			expect(readFileSync(piMcpConfigPath(), 'utf8')).toBe(before);
 			expect(readFileSync(vaultPath(), 'utf8')).toBe(vaultBefore);
 		}
+		expect(saveEditedMcpServer(ID, JSON.stringify({...NEXT, type: 'sse'})).ok).toBe(true);
+		expect(readFileSync(piMcpConfigPath(), 'utf8')).toBe(before);
+		expect(loadVault().servers[ID]?.config).toMatchObject({type: 'sse'});
+	});
+
+	test('回归：Pi 已有条目带 Codex 的 tools.approval_mode 或其他未知字段时仍受支持，可开关且原样保留', async () => {
+		const deepwiki = {url: 'https://mcp.deepwiki.com/mcp', tools: {ask_question: {approval_mode: 'approve'}}};
+		seedPi({...deepwiki, timeoutSeconds: 5});
+		const row = computeSharedStatus().find(item => item.Id === ID)!;
+		expect(row.injectByAgent.pi).toMatchObject({supported: true, active: true});
+		expect(await applyMcpToggleTargetsAsync(ID, {cc: false, cx: false, pi: false}, execPi)).toEqual({ok: true, status: 'Applied'});
+		expect(piEntry()).toEqual({...deepwiki, timeoutSeconds: 5, enabled: false});
+	});
+
+	test('Pi 不支持的字段写入 Pi 时静默删除（含 adapter/认证字段），共享库保留完整定义', () => {
+		seedPi();
+		const incoming = {...NEXT, startup_timeout_sec: 10, httpTransport: 'x', authProviderType: 'google_credentials', timeoutSeconds: 5};
+		expect(saveEditedMcpServer(ID, JSON.stringify(incoming)).ok).toBe(true);
+		expect(piEntry()).toEqual({...NEXT, startup_timeout_sec: 10});
+		expect(loadVault().servers[ID]?.config).toMatchObject({httpTransport: 'x', authProviderType: 'google_credentials'});
 	});
 });

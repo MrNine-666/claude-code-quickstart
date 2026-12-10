@@ -19,7 +19,7 @@ Windows / macOS / Linux 上的 CLI Agent 环境安装器 + 管理控制台，支
 ## 它能做什么
 
 - **装环境一条命令**：Windows 走 PowerShell，macOS 走 Homebrew / zsh，Linux 走发行版包管理器 / Bash，自动装好 Node.js 和 Git；已经装好的自动跳过，重复执行也不会出错
-- **四个设置上下文**：顶部 Header 切换 Claude Code / Codex / Pi / Antigravity CLI；Antigravity 当前仅接入供应商与通用设置及这两类迁移，共享规则、MCP、Skills 尚未接入
+- **四个设置上下文**：顶部 Header 切换 Claude Code / Codex / Pi / Antigravity CLI；Antigravity 已接入供应商、通用设置、App/CLI 共用的全局规则、MCP 及对应迁移，以及 Skills 安装目标与生命周期（Skills 离线迁移尚未接入）
 - **换供应商不碰其它配置**：每个供应商单独一份，切换或设默认只改供应商相关的东西，语言、权限等设置原样保留
 - **模型信息自动填**：从上游拉出模型列表，再自动补上上下文窗口、输出上限、价格、思考等级
 - **中转不认 Pi 就伪装**：内置 Claude Code / Codex CLI / Gemini CLI 请求头预设，选一下就能以对应客户端身份请求
@@ -149,13 +149,13 @@ Antigravity CLI 复用同一供应商列表，支持新增、编辑、删除多�
 
 ![全局规则管理](./assets/screenshots/tui-prompt.png)
 
-**5）MCP**：`A` 新增、`E` 编辑、`D` 删除、`Enter` 启用 / 停用。内置 Context7、DeepWiki、Tavily、Playwright、Exa Search、MasterGo、Figma、Chrome DevTools 等常用 MCP，凭据填一次就存下来。
+**5）MCP**：`A` 新增、`E` 编辑、`D` 删除、`Enter` 启用 / 停用。内置 Context7、DeepWiki、Tavily、Playwright、Exa Search、Figma、Chrome DevTools 等常用 MCP，凭据填一次就存下来。
 
-Pi MCP 需要 **Pi >=1.0.0**。修改后在 Pi 中运行 `/reload` 或重开会话；需要 OAuth 登录时使用 `pi mcp login`。删除确认会清理三个 Agent 的同名配置，包括并非由 CCQ 创建的配置。
+Pi MCP 需要 **Pi >=1.0.0**。修改后在 Pi 中运行 `/reload` 或重开会话；需要 OAuth 登录时使用 `pi mcp login`。Antigravity 的 MCP 写入 App/CLI 共用的 `~/.gemini/config/mcp_config.json`，开关同时影响两者，OAuth 登录在原生 `/mcp` 完成。删除确认会清理四侧的同名配置，包括并非由 CCQ 创建的配置。
 
 ![MCP 管理](./assets/screenshots/tui-mcp.png)
 
-**6）Skills**：一眼看到每个 Skill 在 Claude Code / Codex / Pi 里装没装。按 `a` 进安装页可搜索并多选安装；遇到同名不同来源会逐项问你，不会误覆盖。
+**6）Skills**：一眼看到每个 Skill 在 Claude Code / Codex / Pi / Antigravity 里装没装（Antigravity App 与 CLI 共用 `~/.gemini/config/skills`，算一个目标）。更新按 Skill 来源执行，不区分 Agent。按 `a` 进安装页可搜索并多选安装；遇到同名不同来源会逐项问你，不会误覆盖。
 
 ![Skills 管理](./assets/screenshots/tui-skills.png)
 

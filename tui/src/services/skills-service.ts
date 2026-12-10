@@ -1,4 +1,6 @@
 import type {AgentContext} from '../state/manage-state.js';
+import {lstat} from 'node:fs/promises';
+import {join} from 'node:path';
 import type {SkillsInstallTarget} from '../state/skills-view-state.js';
 import {
 	getInstalledSkills,
@@ -17,10 +19,13 @@ import {
 	type SkillsSearchOutcome
 } from '../core/skills.js';
 import {
+	agySkillPath,
+	agyUsesCanonical,
 	cleanupLegacyPiSkillLinks,
 	cleanupSkillSnapshot,
 	createSkillSnapshot,
 	inspectSkillStorage,
+	readSkillManifest,
 	removeSkillTarget,
 	type SkillSnapshot,
 	type SkillStorageOptions
@@ -29,7 +34,7 @@ import {
 	officialRemovalIsolated,
 	verifySkillDeletionTarget,
 	buildSkillsDeletionOwnershipIndex,
-	buildSkillsOwnershipIndex,
+	classifySkillsStorageRoot,
 	skillDeletionCandidatePaths,
 	supportedSkillsRoots,
 	type InstalledSkillItem,
@@ -150,7 +155,6 @@ export function planSkillInstallBatches(results: readonly SearchSkillResult[]): 
 }
 
 function installAgentsForTargets(targets: readonly AgentContext[]): readonly AgentContext[] {
-	if (targets.includes('agy')) throw new Error('Antigravity 共享 Skills 尚未接入');
 	if (targets.length === 0) {
 		throw new Error('未选择安装目标');
 	}
@@ -158,6 +162,7 @@ function installAgentsForTargets(targets: readonly AgentContext[]): readonly Age
 	const agents: AgentContext[] = [];
 	if (targets.includes('cc')) agents.push('cc');
 	if (targets.includes('cc') || targets.includes('cx')) agents.push('cx');
+	if (targets.includes('agy')) agents.push('agy');
 	return agents;
 }
 
@@ -175,6 +180,8 @@ function installTargetPlans(targets: readonly SkillsInstallTarget[]): readonly I
 	if (sharedTargets.length > 0) {
 		plans.push({targets: sharedTargets, agents: installAgentsForTargets(sharedTargets)});
 	}
+	// 保留现有 C/X canonical 计划；Antigravity 单目标按 CLI 的单目标 copy 语义安装。
+	if (targets.includes('agy')) plans.push({targets: ['agy'], agents: ['agy']});
 	if (plans.length === 0) throw new Error('未选择安装目标');
 	return plans;
 }
@@ -196,7 +203,7 @@ export async function installSearchResultsToTargets(
 
 	const installedItems = options.installed ?? [];
 	if (options.installed) {
-		await validateInstallCandidates(results, installedItems, options.storage);
+		await validateInstallCandidates(results, installedItems, targets, options.storage);
 	}
 
 	const plan = planSkillInstallBatches(results);
@@ -210,7 +217,7 @@ export async function installSearchResultsToTargets(
 		for (const plan of plans) {
 			let prepared: readonly PreparedReplacement[] = [];
 			try {
-				prepared = await prepareReplacements(batch, results, installedItems, plan.targets, options.storage);
+				prepared = await prepareReplacements(batch, results, installedItems, plan.targets, options.storage, targets);
 			} catch (error) {
 				actions.push({success: false, error: error instanceof Error ? error.message : String(error)});
 				continue;
@@ -250,12 +257,14 @@ function installTargetRoots(targets: readonly SkillsInstallTarget[]): readonly S
 	const roots: SkillsStorageRoot[] = [];
 	if (targets.includes('cc') || targets.includes('cx')) roots.push('agents');
 	if (targets.includes('cc')) roots.push('claude');
+	if (targets.includes('agy')) roots.push('agy');
 	return roots;
 }
 
 async function validateInstallCandidates(
 	results: readonly SearchSkillResult[],
 	installedItems: readonly InstalledSkillItem[],
+	targets: readonly SkillsInstallTarget[],
 	storageOptions: SkillStorageOptions = {}
 ): Promise<void> {
 	for (const result of results) {
@@ -264,8 +273,18 @@ async function validateInstallCandidates(
 			continue;
 		}
 
-		const storage = await inspectSkillStorage(identity.skillName, storageOptions);
-		if (storage.kind !== 'missing') {
+		const home = storageOptions.homeDir ?? resolveHome();
+		const paths: string[] = [];
+		if (targets.includes('cc') || targets.includes('cx')) paths.push(join(home, '.agents', 'skills', identity.skillName));
+		if (targets.includes('cc')) paths.push(join(home, '.claude', 'skills', identity.skillName));
+		if (targets.includes('agy')) paths.push(agySkillPath(identity.skillName, storageOptions));
+		for (const path of paths) {
+			try {
+				await lstat(path);
+			} catch (error) {
+				if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
+				throw error;
+			}
 			throw new Error(`${identity.skillName} 的安装目录已存在但未被检测识别，拒绝自动覆盖`);
 		}
 	}
@@ -276,9 +295,11 @@ async function prepareReplacements(
 	results: readonly SearchSkillResult[],
 	installedItems: readonly InstalledSkillItem[],
 	targets: readonly SkillsInstallTarget[],
-	storageOptions: SkillStorageOptions = {}
+	storageOptions: SkillStorageOptions = {},
+	allTargets: readonly SkillsInstallTarget[] = targets
 ): Promise<readonly PreparedReplacement[]> {
-	const ownership = buildSkillsOwnershipIndex(installedItems);
+	const home = storageOptions.homeDir ?? resolveHome();
+	const ownership = buildSkillsDeletionOwnershipIndex(installedItems, home);
 	const targetRoots = installTargetRoots(targets);
 	const prepared: PreparedReplacement[] = [];
 	try {
@@ -288,37 +309,52 @@ async function prepareReplacements(
 				continue;
 			}
 
-			// 一个 Shared 目标可能同时覆盖 `.agents` 与 `.claude` 中两个异源 Item；
-			// 必须在 add 前把所有目标根占用者都纳入同一预检/快照事务（design §8.1）。
-			const occupyingItems = installedItems.filter(
-				item => item.name === identity.skillName && item.projections.some(projection => targetRoots.includes(projection.root))
-			);
-			if (occupyingItems.length === 0) {
-				continue;
+			if (
+				targetRoots.includes('agents') &&
+				!allTargets.includes('agy') &&
+				(await agyUsesCanonical(identity.skillName, storageOptions))
+			) {
+				throw new Error(
+					`${identity.skillName} 的 Antigravity 目标仍链接到 Codex / Pi 的本体，请同时选择 Antigravity 目标或先解除该链接`
+				);
 			}
-
-			for (const installed of occupyingItems) {
-				if (installed.provenance.kind !== 'known') {
-					throw new Error(`${identity.skillName} 已安装但来源未知，拒绝自动覆盖`);
+			// list 可能只给一个 path；agents 能证明的同根投影仅用于安全预检，不补写 installed 事实。
+			for (const root of targetRoots) {
+				const path =
+					root === 'agy'
+						? agySkillPath(identity.skillName, storageOptions)
+						: join(home, root === 'claude' ? '.claude' : '.agents', 'skills', identity.skillName);
+				try {
+					await lstat(path);
+				} catch (error) {
+					if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
+					throw error;
 				}
-
-				if (skillSourcesEquivalent(installed.provenance.installSource, identity.source)) {
-					throw new Error(`${identity.skillName} 已安装且来源无法证明为不同，拒绝覆盖`);
+				const occupyingItems = installedItems.filter(
+					item =>
+						item.name === identity.skillName &&
+						skillDeletionCandidatePaths(item, home).some(candidate => classifySkillsStorageRoot(candidate) === root)
+				);
+				if (occupyingItems.length === 0) throw new Error(`${identity.skillName} 的 ${root} 目录未被 CLI 识别，拒绝覆盖`);
+				for (const installed of occupyingItems) {
+					if (installed.provenance.kind !== 'known') throw new Error(`${identity.skillName} 已安装但来源未知，拒绝自动覆盖`);
+					if (skillSourcesEquivalent(installed.provenance.installSource, identity.source))
+						throw new Error(`${identity.skillName} 已安装且来源无法证明为不同，拒绝覆盖`);
+					const verdict = await verifySkillDeletionTarget(
+						path,
+						identity.skillName,
+						supportedSkillsRoots(home),
+						ownership,
+						installed.id
+					);
+					if (!verdict.ok) throw new Error(verdict.reason);
+					prepared.push({
+						identity,
+						item: installed,
+						snapshot: await createSkillSnapshot(verdict.target.symlinkTarget ?? path, identity.skillName, storageOptions),
+						ownership
+					});
 				}
-
-				const sourcePath = targetRoots
-					.flatMap(root => installed.projections.filter(projection => projection.root === root))
-					.at(0)?.path;
-				if (!sourcePath) {
-					throw new Error(`${identity.skillName} 没有位于目标根的可恢复旧内容，拒绝来源替换`);
-				}
-
-				prepared.push({
-					identity,
-					item: installed,
-					snapshot: await createSkillSnapshot(sourcePath, identity.skillName, storageOptions),
-					ownership
-				});
 			}
 		}
 
@@ -358,16 +394,18 @@ async function verifyAndFinishReplacement(
 ): Promise<SkillsReplacementExecution> {
 	const storageOptions = options.storage ?? {};
 	const postflight = await inspectSkillStorage(prepared.identity.skillName, storageOptions);
-	const selectedProjectionReady = targets.includes('cc')
-		? postflight.kind === 'shared-symlink' || postflight.kind === 'shared-copy'
-		: postflight.canonicalValid;
+	const selectedProjectionReady = targets.includes('agy')
+		? await agyProjectionReady(prepared.identity.skillName, storageOptions)
+		: targets.includes('cc')
+			? postflight.kind === 'shared-symlink' || postflight.kind === 'shared-copy'
+			: postflight.canonicalValid;
 	if (!selectedProjectionReady) {
 		return replacementFailure(prepared, postflight.error ?? '所选 Agent 投影未物化，来源替换对账失败');
 	}
 
 	// 清理未选目标根的旧投影：只定向删除当前 Item 的 Claude 投影，保留异源 Item（design §8.1）。
 	// 来源 identity 的最终确认由 view 层完整 list 刷新负责，service 层不再读取 lock。
-	if (!targets.includes('cc')) {
+	if (targets.includes('cx') && !targets.includes('cc')) {
 		const cleanupError = await removeUntargetedClaudeProjection(prepared, storageOptions);
 		if (cleanupError) {
 			return replacementFailure(prepared, cleanupError);
@@ -375,6 +413,15 @@ async function verifyAndFinishReplacement(
 	}
 
 	return replacementSuccess(prepared);
+}
+
+async function agyProjectionReady(name: string, options: SkillStorageOptions): Promise<boolean> {
+	try {
+		await readSkillManifest(agySkillPath(name, options), name);
+		return true;
+	} catch {
+		return false;
+	}
 }
 
 async function removeUntargetedClaudeProjection(

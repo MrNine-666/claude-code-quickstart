@@ -1,8 +1,9 @@
 import {lstat, realpath} from 'node:fs/promises';
 import {isAbsolute, join, normalize, resolve, sep} from 'node:path';
 import {execCommand, removeAnsiSequences, type ExecResult} from './exec.js';
-import type {SkillsScope} from './skills.js';
+import {skillsAgentOf, type SkillsScope} from './skills.js';
 import type {AgentContext} from '../state/manage-state.js';
+import {resolveHome} from './paths.js';
 import type {SkillTopology} from './skills-storage.js';
 
 // 已安装 Skills 领域边界（task 07-28-skills-multi-source-topology design Section 3-6）。
@@ -15,7 +16,7 @@ export type ExecFn = (command: string, args: readonly string[], options?: {timeo
 const LIST_TIMEOUT_MS = 120000;
 
 /** 受支持的存储根。`other` 表示 CLI 报告了受管拓扑之外的位置。 */
-export type SkillsStorageRoot = 'claude' | 'agents' | 'codex' | 'pi-global' | 'pi-project' | 'other';
+export type SkillsStorageRoot = 'claude' | 'agents' | 'agy' | 'codex' | 'pi-global' | 'pi-project' | 'other';
 
 /** `skills list -g --json` 的单条记录，严格解析后的协议投影。 */
 export type SkillsCliListRecord = {
@@ -143,6 +144,7 @@ export function skillSourcesEquivalent(left: string, right: string): boolean {
 const STORAGE_ROOT_SEGMENTS: readonly (readonly [SkillsStorageRoot, readonly string[]])[] = [
 	['pi-global', ['.pi', 'agent', 'skills']],
 	['pi-project', ['.pi', 'skills']],
+	['agy', ['.gemini', 'config', 'skills']],
 	['claude', ['.claude', 'skills']],
 	['agents', ['.agents', 'skills']],
 	['codex', ['.codex', 'skills']]
@@ -458,6 +460,7 @@ export function buildSkillsOwnershipIndex(items: readonly InstalledSkillItem[]):
 export function skillDeletionCandidatePaths(item: InstalledSkillItem, homeDir: string): readonly string[] {
 	const roots = storageRootsOf(item);
 	const candidates = item.projections.map(projection => projection.path);
+	if (itemAvailableOn(item, 'agy')) candidates.push(join(homeDir, '.gemini', 'config', 'skills', item.name));
 	if (itemAvailableOn(item, 'cc')) {
 		candidates.push(join(homeDir, '.claude', 'skills', item.name));
 	}
@@ -475,6 +478,19 @@ export function skillDeletionCandidatePaths(item: InstalledSkillItem, homeDir: s
 	});
 }
 
+/** 仅用于操作确认与安全预检：展开 CLI agents 已证明的标准物理路径，不改变 Item/列表事实。 */
+export function skillMutationProjections(item: InstalledSkillItem, homeDir = resolveHome()): readonly SkillProjection[] {
+	return skillDeletionCandidatePaths(item, homeDir).map(
+		path =>
+			item.projections.find(projection => normalizePathKey(projection.path) === normalizePathKey(path)) ?? {
+				path,
+				root: classifySkillsStorageRoot(path),
+				scope: 'global',
+				agents: item.agents
+			}
+	);
+}
+
 /**
  * 删除预检使用的所有权索引必须包含可证明的标准 Agent 投影；否则一个 Item 的
  * `.claude` badge 与另一来源声明的 `.claude` path 不会形成歧义，可能误删后者。
@@ -482,12 +498,7 @@ export function skillDeletionCandidatePaths(item: InstalledSkillItem, homeDir: s
 export function buildSkillsDeletionOwnershipIndex(items: readonly InstalledSkillItem[], homeDir: string): SkillsOwnershipIndex {
 	const expanded = items.map(item => ({
 		...item,
-		projections: skillDeletionCandidatePaths(item, homeDir).map(path => ({
-			path,
-			root: classifySkillsStorageRoot(path),
-			scope: 'global',
-			agents: item.agents
-		}))
+		projections: skillMutationProjections(item, homeDir)
 	}));
 	return buildSkillsOwnershipIndex(expanded);
 }
@@ -498,7 +509,9 @@ export const SKILL_AGENT_DISPLAY_TO_CONTEXT: Readonly<Record<string, AgentContex
 	'Claude Code': 'cc',
 	Codex: 'cx',
 	// skills CLI 1.7 起 Pi 与 Codex 共用 `.agents`；agents 只列已检测安装的 Agent，任一出现即为 Codex / Pi 可用。
-	Pi: 'cx'
+	Pi: 'cx',
+	Antigravity: 'agy',
+	'Antigravity CLI': 'agy'
 };
 
 /** 某逻辑实例是否在给定 Agent 上可用。只读 `agents`，不看 path、不查磁盘。 */
@@ -555,7 +568,7 @@ export async function detectInstalledSkillItems(
 		args.push('-g');
 	}
 	if (agent) {
-		args.push('--agent', agent === 'cc' ? 'claude-code' : agent === 'cx' ? 'codex' : 'pi');
+		args.push('--agent', skillsAgentOf(agent));
 	}
 	args.push('--json');
 	const {code, stdout, stderr} = await exec('npx', args, {
@@ -740,6 +753,7 @@ export async function verifySkillDeletionTarget(
 /** 受管与兼容存储根的绝对路径，供删除/迁移预检使用。 */
 export function supportedSkillsRoots(homeDir: string, projectDir = process.cwd()): readonly string[] {
 	return [
+		join(homeDir, '.gemini', 'config', 'skills'),
 		join(homeDir, '.claude', 'skills'),
 		join(homeDir, '.agents', 'skills'),
 		join(homeDir, '.codex', 'skills'),

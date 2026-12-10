@@ -16,8 +16,6 @@ import {
 import {colors} from '../../theme/index.js';
 import {matchesKeyBinding} from '../../utils/keyboard.js';
 
-const SHARED = 'Antigravity App/CLI 共用';
-
 // 与其他三侧一致：只预览 + O 外部打开 + 空文件 a 新增（创建后外部打开）；多文件时先在列表中选择。
 async function createAndOpen(
 	id: string
@@ -37,7 +35,7 @@ function adapterFor(id: string): ManagedDocumentAdapter {
 	return {
 		key: id,
 		title: '全局规则管理',
-		subtitle: `${path} · ${SHARED}`,
+		subtitle: path,
 		emptyMessage: '规则文件尚未创建',
 		emptyHintLabel: `新建 ${path}`,
 		editorTitle: '',
@@ -152,7 +150,7 @@ export function AgyRulesView({active, onSubModeChange, onExitToNav, onExitToHead
 
 	return (
 		<box flexDirection="column" flexGrow={1}>
-			<ViewHeader title="全局规则管理" subtitle={`~/.gemini · ${SHARED}`} />
+			<ViewHeader title="全局规则管理" subtitle="~/.gemini" />
 			{listing.warning ? <text fg={colors.warning}>{listing.warning}</text> : null}
 			<ScrollList
 				active={active && !naming}

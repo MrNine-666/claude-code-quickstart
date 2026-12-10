@@ -10,6 +10,7 @@ import {
 import {importAgySettingsSection, snapshotAgySettingsSection} from './config-transfer-agy.js';
 import {agyProvidersDir} from './agy-provider.js';
 import {AGY_STANDALONE_RULES, agyRulePath} from './agy-rules.js';
+import {agyMcpConfigPath} from './agy-mcp.js';
 import {
 	cpSync,
 	existsSync,
@@ -246,7 +247,7 @@ async function snapshotCategory(
 	includeCredentials: boolean,
 	options: ConfigTransferExportOptions
 ): Promise<TransferResult<CategorySnapshot>> {
-	if (tool === 'agy' && category !== 'rules') {
+	if (tool === 'agy' && category !== 'rules' && category !== 'mcp') {
 		if (category !== 'providers' && category !== 'settings') return transferFail('validation', 'Antigravity 分类尚未接入');
 		const result = snapshotAgySettingsSection(category, includeCredentials);
 		if (!result.ok) return result;
@@ -411,7 +412,7 @@ async function snapshotCategory(
 	}
 
 	if (category === 'mcp') {
-		const result = snapshotMcpActivationSection(tool as 'cc' | 'cx' | 'pi');
+		const result = snapshotMcpActivationSection(tool as 'cc' | 'cx' | 'pi' | 'agy');
 		if (!result.ok) {
 			return result;
 		}
@@ -831,7 +832,8 @@ async function runCategoryImport(
 		case 'cc:mcp':
 		case 'cx:mcp':
 		case 'pi:mcp':
-			return importMcpActivationSection(tool as 'cc' | 'cx' | 'pi', data, {
+		case 'agy:mcp':
+			return importMcpActivationSection(tool as 'cc' | 'cx' | 'pi' | 'agy', data, {
 				dryRun,
 				contractIds: options.mcpContractIds,
 				exec: piExec
@@ -857,11 +859,21 @@ async function runCategoryImport(
 function categoryTargetPaths(tool: TransferTool, category: string, data: unknown, skillsLockPath?: string): readonly string[] {
 	if (tool === 'agy') {
 		if (category === 'rules') return [...AGY_STANDALONE_RULES.map(agyRulePath), agyRulePath('config/rules')];
+		// 启停复用 MCP owner，启用缺失条目前会补录 vault。
+		if (category === 'mcp') return [agyMcpConfigPath(), vaultPath()];
 		return category === 'providers' ? [agySettingsPath(), agyProvidersDir()] : category === 'settings' ? [agySettingsPath()] : [];
 	}
 	if (tool === 'ccq' && category === 'mcp-library') {
 		// 契约覆盖会立即投影到各 Agent，投影目标同分类回滚。
-		return [vaultPath(), claudeJsonPath(), settingsPath(), codexConfigPath(), piMcpConfigPath(), piMcpAdapterOverridesPath()];
+		return [
+			vaultPath(),
+			claudeJsonPath(),
+			settingsPath(),
+			codexConfigPath(),
+			piMcpConfigPath(),
+			piMcpAdapterOverridesPath(),
+			agyMcpConfigPath()
+		];
 	}
 	if (tool === 'ccq' && category === 'system-settings') {
 		return [ccqSystemSettingsPath()];
@@ -1258,7 +1270,9 @@ export async function applyConfigTransferImport(
 		const snapshot = createCategorySnapshot(
 			categoryTargetPaths(identity.tool, identity.category, section.data, categoryOptions.skills?.lockPath),
 			options.tempDir,
-			identity.tool === 'agy' && identity.category !== 'rules' ? (identity.category as AgySettingsDomain) : undefined
+			identity.tool === 'agy' && (identity.category === 'providers' || identity.category === 'settings')
+				? identity.category
+				: undefined
 		);
 		if (!snapshot.ok) {
 			failures.push({tool: identity.tool, category: identity.category, error: snapshot.error, restored: true});

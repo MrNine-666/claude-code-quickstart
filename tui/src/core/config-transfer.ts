@@ -106,10 +106,11 @@ export const TRANSFER_CATEGORY_REGISTRY: readonly TransferCategoryDefinition[] =
 	{tool: 'cc', category: 'rules', label: '全局规则', phase: 'rules'},
 	{tool: 'cx', category: 'rules', label: '全局规则', phase: 'rules'},
 	{tool: 'pi', category: 'rules', label: '全局规则', phase: 'rules'},
-	{tool: 'agy', category: 'rules', label: '全局规则（App/CLI 共用）', phase: 'rules'},
+	{tool: 'agy', category: 'rules', label: '全局规则', phase: 'rules'},
 	{tool: 'cc', category: 'mcp', label: 'MCP', phase: 'mcp'},
 	{tool: 'cx', category: 'mcp', label: 'MCP', phase: 'mcp'},
 	{tool: 'pi', category: 'mcp', label: 'MCP', phase: 'mcp'},
+	{tool: 'agy', category: 'mcp', label: 'MCP', phase: 'mcp'},
 	// 先写 `~/.agents/skills` canonical，再写 Claude Code 投影。
 	{tool: 'ccq', category: 'skills', label: 'Skills', phase: 'skills'},
 	{tool: 'cc', category: 'skills', label: 'Skills', phase: 'skills'},
