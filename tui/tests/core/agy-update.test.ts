@@ -49,7 +49,6 @@ test('检测：manifest 版本高于本机时 hasUpdate=true，相同时 false�
 	const {fetchImpl, urls} = manifestFetch({version: '1.5.29', url: 'https://x/agy.zip', sha512: 'abc'});
 	const older = await agyStatus(fakeExec(['1.5.28']).exec, fetchImpl);
 	expect(older).toMatchObject({installed: true, currentVersion: '1.5.28', latestVersion: '1.5.29', hasUpdate: true});
-	expect(older.statusHint).toBeUndefined();
 	expect(urls[0]).toMatch(/\/manifests\/(windows|darwin|linux)_(amd64|arm64)(_musl)?\.json$/);
 
 	const same = await agyStatus(fakeExec(['1.5.29']).exec, fetchImpl);
@@ -60,7 +59,8 @@ test('检测：网络失败或 manifest 无效时退回“无法获取”，不�
 	for (const fetched of [manifestFetch({}, false), manifestFetch({version: 'not-a-version'})]) {
 		const status = await agyStatus(fakeExec(['1.5.28']).exec, fetched.fetchImpl);
 		expect(status).toMatchObject({installed: true, currentVersion: '1.5.28', latestVersion: '', hasUpdate: null});
-		expect(status.statusHint).toContain('无法获取更新状态');
+		// 与其他工具一致：不加专属提示，卡片由 hasUpdate=null 统一显示“无法检测更新”。
+		expect(status.statusHint).toBeUndefined();
 	}
 
 	const {fetchImpl, urls} = manifestFetch({version: '1.5.29'});
@@ -75,7 +75,7 @@ test('检测：网络失败或 manifest 无效时退回“无法获取”，不�
 
 const agyComponent: UpdateComponent = {
 	id: 'AntigravityCli',
-	name: 'AntigravityCli',
+	name: 'Antigravity CLI',
 	type: 'cli',
 	installed: true,
 	currentVersion: '1.5.28',
@@ -96,5 +96,5 @@ test('更新：命令失败或退出 0 但版本未到最新时报告失败', as
 	expect(failed.updatedItems[0]).toStartWith('failed::AntigravityCli::');
 
 	const stale = await applyUpdates([agyComponent], undefined, {exec: fakeExec(['1.5.28']).exec, createSnapshotFn: noSnapshot});
-	expect(stale.updatedItems).toEqual(['failed::AntigravityCli::agy update 已执行，但版本仍为 1.5.28（最新 1.5.29）']);
+	expect(stale.updatedItems).toEqual(['failed::AntigravityCli::Antigravity CLI 更新后版本仍为 1.5.28']);
 });

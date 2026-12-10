@@ -376,7 +376,7 @@ async function buildDshComponentStatus(
 	};
 }
 
-/** 远程版本来自官方安装脚本的 manifest；未安装不联网，取不到时退回“无法获取”。 */
+/** 远程版本来自官方安装脚本的 manifest；未安装不联网，取不到时 hasUpdate=null（卡片统一显示“无法检测更新”）。 */
 async function buildAntigravityStatus(
 	exec: typeof execCommand = execCommand,
 	fetchImpl?: typeof fetch
@@ -391,8 +391,7 @@ async function buildAntigravityStatus(
 		installed: versionInfo.installed,
 		currentVersion: versionInfo.version,
 		latestVersion: comparable === null ? '' : (latest ?? ''),
-		hasUpdate: comparable,
-		...(comparable === null ? {statusHint: '无法获取更新状态，执行 agy update 更新'} : {})
+		hasUpdate: comparable
 	};
 }
 
@@ -406,9 +405,9 @@ async function updateAntigravity(component: UpdateComponent, exec: typeof execCo
 	}
 
 	const after = await getCommandVersion('agy', ['--version'], exec);
-	if (!after.installed) throw new Error('agy update 后命令不可用');
+	if (!after.installed) throw new Error(`${component.name} 更新后命令不可用`);
 	if (component.latestVersion && hasUpdate(after.version, component.latestVersion) !== false) {
-		throw new Error(`agy update 已执行，但版本仍为 ${after.version || '未知'}（最新 ${component.latestVersion}）`);
+		throw new Error(`${component.name} 更新后版本仍为 ${after.version || '未知'}`);
 	}
 
 	return after.version;
