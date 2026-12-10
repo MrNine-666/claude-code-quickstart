@@ -2,6 +2,7 @@ import {existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSyn
 import {join, dirname, relative} from 'node:path';
 import {tmpdir} from 'node:os';
 import {createHash, randomBytes} from 'node:crypto';
+import {fetchAgyLatestVersion} from './agy-update.js';
 import {atomicWrite, readJsonFile} from './fs-utils.js';
 import {claudeDir, claudeJsonPath, ccqDir, resolveHome, settingsPath, skillsDir} from './paths.js';
 import {execCommand, formatCommandInstruction, type ProgressCallback} from './exec.js';
@@ -375,23 +376,49 @@ async function buildDshComponentStatus(
 	};
 }
 
-async function buildAntigravityStatus(exec: typeof execCommand = execCommand): Promise<UpdateComponent> {
+/** 远程版本来自官方安装脚本的 manifest；未安装不联网，取不到时退回“无法获取”。 */
+async function buildAntigravityStatus(
+	exec: typeof execCommand = execCommand,
+	fetchImpl?: typeof fetch
+): Promise<UpdateComponent> {
 	const versionInfo = await getCommandVersion('agy', ['--version'], exec);
+	const latest = versionInfo.installed ? await fetchAgyLatestVersion(fetchImpl) : null;
+	const comparable = latest ? hasUpdate(versionInfo.version, latest) : null;
 	return {
 		id: 'AntigravityCli',
 		name: 'AntigravityCli',
 		type: 'cli',
 		installed: versionInfo.installed,
 		currentVersion: versionInfo.version,
-		latestVersion: '',
-		hasUpdate: null,
-		statusHint: '无法获取更新状态，执行 agy update 更新'
+		latestVersion: comparable === null ? '' : (latest ?? ''),
+		hasUpdate: comparable,
+		...(comparable === null ? {statusHint: '无法获取更新状态，执行 agy update 更新'} : {})
 	};
+}
+
+/** `agy update` 后重读版本确认结果；退出 0 不等于已更新。 */
+async function updateAntigravity(component: UpdateComponent, exec: typeof execCommand, onProgress?: ProgressCallback): Promise<string> {
+	const instruction = formatCommandInstruction('agy', ['update']);
+	onProgress?.({level: 'info', message: instruction, componentId: component.id, instruction});
+	const result = await exec('agy', ['update'], {timeout: 300000});
+	if (result.code !== 0) {
+		throw new Error(`agy update 失败 (exit ${result.code})`);
+	}
+
+	const after = await getCommandVersion('agy', ['--version'], exec);
+	if (!after.installed) throw new Error('agy update 后命令不可用');
+	if (component.latestVersion && hasUpdate(after.version, component.latestVersion) !== false) {
+		throw new Error(`agy update 已执行，但版本仍为 ${after.version || '未知'}（最新 ${component.latestVersion}）`);
+	}
+
+	return after.version;
 }
 
 export type CliToolDetectionDeps = {
 	readonly exec?: typeof execCommand;
 	readonly latestByPackage?: NpmViewCache;
+	/** 测试注入：Antigravity manifest 请求。 */
+	readonly fetch?: typeof fetch;
 };
 
 // export 供 tools-manage.ts 的 detectComponents 复用：返回受管 npm/CLI 组件
@@ -426,7 +453,7 @@ export async function checkCliToolUpdates(
 		}
 	}
 
-	components.push(await buildAntigravityStatus(exec));
+	components.push(await buildAntigravityStatus(exec, deps.fetch));
 	return components;
 }
 
@@ -820,8 +847,9 @@ export async function applyUpdates(
 					`updated::${component.id}::${component.currentVersion || 'none'}->${component.latestVersion || 'latest'}`
 				);
 			} else if (component.type === 'cli') {
-				onProgress?.({level: 'warning', message: '无法自动检测远程版本，请运行 agy update', componentId: component.id});
-				updatedItems.push(`noop::${component.id}::manual-update-required`);
+				const version = await updateAntigravity(component, exec, onProgress);
+				onProgress?.({level: 'success', message: `${component.name} 已更新`, componentId: component.id});
+				updatedItems.push(`updated::${component.id}::${component.currentVersion || 'none'}->${version || 'latest'}`);
 			} else if (component.type === 'mcp') {
 				onProgress?.({level: 'info', message: 'MCP Server 通过 npx/远程 registry 解析，无需本地包更新', componentId: component.id});
 				updatedItems.push(`noop::${component.id}::registry-managed`);
