@@ -179,7 +179,7 @@ export function ExtensionsView({
 					dispatch({type: 'mutation-start'});
 					onBusyStateChange({
 						title: extensionBusyTitle(action),
-						message: extensionCommand(action),
+						message: action.kind === 'update-all' ? undefined : extensionCommand(action),
 						onCancel: () => {
 							if (!taskCancellation.cancel()) return;
 							dispatch({type: 'cancel-confirm'});
@@ -365,18 +365,16 @@ export function ExtensionCard({
 }
 
 function ExtensionConfirmModal({view}: {readonly view: ExtensionsViewState}) {
+	// 仅卸载走确认弹窗；安装/更新直接执行。
 	const action = view.pendingAction!;
-	const actionLabel = extensionActionLabel(action);
-	const command = extensionCommand(action);
+	if (action.kind === 'update-all') return null;
 	return (
-		<Modal
-			active
-			title={`${actionLabel} Pi 扩展`}
-			hint={view.mutating ? '正在执行...' : 'Enter 确认  Esc 取消'}
-			tone={action.kind === 'remove' ? 'danger' : 'default'}
-			width={68}
-		>
-			<text fg={colors.text} selectionBg={colors.selectionBg} selectionFg={colors.selectionFg}>{`即将执行 ${command}`}</text>
+		<Modal active title={`${extensionActionLabel(action)} Pi 扩展`} hint="Enter 确认  Esc 取消" tone="danger" width={68}>
+			<text
+				fg={colors.text}
+				selectionBg={colors.selectionBg}
+				selectionFg={colors.selectionFg}
+			>{`即将执行 ${extensionCommand(action)}`}</text>
 		</Modal>
 	);
 }
@@ -428,10 +426,7 @@ function extensionBusyTitle(action: PendingExtensionAction): string {
 		: `${action.name} 正在${extensionActionLabel(action)}`;
 }
 
-function extensionCommand(action: PendingExtensionAction): string {
-	if (action.kind === 'update-all') {
-		return `逐个更新 ${action.targets.length} 个 Pi 扩展（npm 旧版本约束将改为 @latest）`;
-	}
+function extensionCommand(action: Exclude<PendingExtensionAction, {kind: 'update-all'}>): string {
 	const source = action.source.startsWith('npm:') ? action.source : `npm:${action.source}`;
 	return action.kind === 'install'
 		? `pi install ${source}`
