@@ -12,7 +12,7 @@ import type {TaskCancellation} from '../../hooks/use-task-cancellation.js';
 import {AGENT_CONTEXT_LABELS, AGENT_CONTEXT_ORDER, type AgentContext} from '../../state/manage-state.js';
 import {
 	cursorComponent,
-	initialInjectDraft,
+	pendingInjectChanges,
 	isAnyBusy,
 	itemStatusOf,
 	latestActiveProgressTask,
@@ -80,7 +80,7 @@ export function runPrimaryAction(
 
 	switch (resolveToolsPrimaryAction(component)) {
 		case 'manage':
-			dispatch({type: 'open-inject-target', draft: initialInjectDraft(component as SharedManagedComponent)});
+			dispatch({type: 'open-inject-target'});
 			return;
 		case 'install':
 			installOne(component, services, dispatch, cache, taskCancellation, agentContext);
@@ -145,11 +145,7 @@ export function applyInjectDraft(
 		return;
 	}
 
-	const changes = AGENT_CONTEXT_ORDER.map(ctx => ({
-		ctx,
-		desired: draft[ctx],
-		actual: Boolean(component.injectByAgent?.[ctx]?.integrated)
-	})).filter(item => !component.injectByAgent?.[item.ctx]?.statusHint && item.desired !== item.actual);
+	const changes = pendingInjectChanges(component, draft);
 	if (changes.length === 0) {
 		toast.info('未改变任何开关');
 		dispatch({type: 'cancel'});
@@ -236,7 +232,7 @@ export async function runInjectChanges(
 		}
 		const installedVersion = desired && 'version' in outcome ? outcome.version : undefined;
 		const version = component.id === 'CcgWorkflow' ? installedVersion : undefined;
-		nextInject = {...nextInject, [ctx]: {context: ctx, integrated: desired, ...(version ? {version} : {})}};
+		nextInject = {...nextInject, [ctx]: {...nextInject[ctx], context: ctx, integrated: desired, version}};
 		if (desired && component.id === 'CodeGraph') codeGraphVersion = installedVersion || codeGraphVersion;
 	}
 
@@ -560,14 +556,13 @@ export function uninstallSuccessPatch(
 		sharedVersion: ''
 	};
 	if (!fullUninstall || !isInjectableComponent(component.id)) return patch;
+	const snapshots = (component as SharedManagedComponent).injectByAgent;
+	if (!snapshots) return patch;
 	return {
 		...patch,
-		injectByAgent: {
-			cc: {context: 'cc', integrated: false},
-			cx: {context: 'cx', integrated: false},
-			pi: {context: 'pi', integrated: false, statusHint: 'Pi 不支持该 Agent 注入'},
-			agy: {context: 'agy', integrated: false, statusHint: 'Antigravity CLI 不支持该 Agent 注入'}
-		}
+		injectByAgent: Object.fromEntries(
+			AGENT_CONTEXT_ORDER.map(context => [context, {...snapshots[context], integrated: false, version: undefined}])
+		) as Record<AgentContext, AgentInjectSnapshot>
 	};
 }
 
@@ -595,9 +590,11 @@ export function toolStatusDot(component: SharedManagedComponent, status: Compone
 	if (status === 'installing') return {kind: 'installing', label: '安装中'};
 	if (status === 'updating') return {kind: 'updating', label: '更新中'};
 	if (status === 'uninstalling') return {kind: 'uninstalling', label: '卸载中'};
+	if (component.checking === 'local') return {kind: 'unknown', label: '检测中…'};
 	if (component.id === 'DeepSeekHarness' && component.lifecycle) return dshStatusDot(component);
 	if (component.sharingKind === 'shared-cli-per-agent-inject') return injectSharedDot(component);
 	if (!component.installed) return {kind: 'notInstalled', label: '未安装'};
+	if (component.checking === 'updates') return {kind: 'unknown', label: component.currentVersion || '已安装'};
 	if (component.reportsVersion === false) return {kind: 'latest', label: '已安装'};
 	if (component.hasUpdate === true) {
 		return {kind: 'updatable', label: `${component.currentVersion || '-'} → ${component.latestVersion || '-'}`};

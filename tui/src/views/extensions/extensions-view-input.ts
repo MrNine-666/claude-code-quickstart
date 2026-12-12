@@ -16,6 +16,7 @@ export type ExtensionsViewInputHandlers = {
 	readonly onOpenConfirm: (action: PendingExtensionAction) => void;
 	readonly onRunConfirm: (action: PendingExtensionAction) => void;
 	readonly onAlreadyCurrent?: () => void;
+	readonly onChecking?: () => void;
 	readonly onExitToNav: () => void;
 };
 
@@ -97,6 +98,11 @@ export function handleExtensionsKey(
 	if (key === 'a') {
 		if (installed.length === 0) return;
 		keyEvent.preventDefault?.();
+		// 远程最新版本未知时不能把“检查中”当成可更新。
+		if (installed.some(item => item.checking)) {
+			handlers.onChecking?.();
+			return;
+		}
 		const targets = installed.filter(item => piExtensionUpdateStatus(item) !== 'current');
 		if (targets.length === 0) {
 			handlers.onAlreadyCurrent?.();
@@ -115,8 +121,13 @@ export function handleExtensionsKey(
 		if (!item) return;
 		const local = findInstalledExtension(item, installed);
 		const isInstalled = isExtensionInstalled(item, installed);
-		const updateInfo = {...(local ?? item), version: item.version};
-		if (isInstalled && piExtensionUpdateStatus(updateInfo) === 'current') {
+		const updateInfo = {...(local ?? item), version: item.version, checking: item.checking};
+		const status = piExtensionUpdateStatus(updateInfo);
+		if (isInstalled && status === 'checking') {
+			handlers.onChecking?.();
+			return;
+		}
+		if (isInstalled && status === 'current') {
 			handlers.onAlreadyCurrent?.();
 			return;
 		}

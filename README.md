@@ -128,6 +128,10 @@ bash ./install.sh
 
 **1）工具管理**：安装 / 更新 / 卸载 Claude Code、Codex、Pi，以及 Ccline、OpenSpec、Trellis、CodeGraph 等公共工具。侧边栏底部可以更新 `ccq` 自己。
 
+工具卡片先显示本地检测结果，后台检查可用更新。选中 CodeGraph 按 Enter，可用空格分别切换 Claude Code、Codex、Pi 和 Antigravity CLI 的接入，再按 Enter 应用。只会应用你手动切换的目标，单独关闭不会卸载共享 CLI。
+
+Pi 需 1.0.0 或更高正式版；版本不满足时仍可移除已有接入。接入后执行 `/reload` 或重启。Antigravity CLI 与 App 共用 MCP 配置；首次使用请先启动 Antigravity，生成 `~/.gemini/config/mcp_config.json`，接入后重启生效。
+
 ![工具管理](./assets/screenshots/tui-tool.png)
 
 **2）供应商**：给三个 Agent 各配一套供应商。内置智谱 GLM、DeepSeek、Kimi Coding Plan、MiniMax 模板，填个 Key 就能用，也可以自己加。

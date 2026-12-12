@@ -1,4 +1,4 @@
-import type {AgentContext} from '../state/manage-state.js';
+import {AGENT_CONTEXT_LABELS, type AgentContext} from '../state/manage-state.js';
 
 // 工具生命周期命令解析层（design D3/D4/D5）：把「组件 + agentContext」解析为具体命令。
 // 纯函数、无副作用、无 IO —— 便于 verify 脚本对不变量做断言（PBT-4/PBT-5），执行由 tools-manage/tools-install 负责。
@@ -17,32 +17,15 @@ export type LifecycleCommand = {
 };
 
 /** agentContext 内部短名 → CodeGraph/官方 `--target` 全称。 */
-export function agentTarget(context: AgentContext): 'claude' | 'codex' {
-	if (context === 'agy') throw new Error('Antigravity CLI 不支持 CodeGraph target');
-	if (context === 'pi') {
-		throw new Error('Pi Agent 不支持 CodeGraph target');
-	}
-
-	return context === 'cx' ? 'codex' : 'claude';
+export function agentTarget(context: AgentContext) {
+	return ({cc: 'claude', cx: 'codex', pi: 'pi', agy: 'antigravity'} as const)[context];
 }
 
 // ── CodeGraph 生命周期（design D4，PBT-4）──────────────────────────────────────
 
 /** CodeGraph 接入当前 Agent（CLI 就绪后执行；npm 安装单独在 tools-manage 完成）。 */
 export function codeGraphInstallCommands(context: AgentContext): readonly LifecycleCommand[] {
-	if (context === 'pi') return [];
-
 	return [{cmd: 'codegraph', args: ['install', `--target=${agentTarget(context)}`, '--location=global', '--yes']}];
-}
-
-/**
- * CodeGraph 默认卸载：只解除当前 Agent 集成。
- * 不 npm uninstall、不删 .codegraph/ 项目索引（那些是独立的高级动作）。
- */
-export function codeGraphUninstallCommands(context: AgentContext): readonly LifecycleCommand[] {
-	if (context === 'pi') return [];
-
-	return [{cmd: 'codegraph', args: ['uninstall', `--target=${agentTarget(context)}`, '--yes']}];
 }
 
 /** CodeGraph 高级动作：移除共享 CLI（影响所有 Agent 集成，需强确认后调用）。 */
@@ -52,15 +35,18 @@ export function codeGraphRemoveCliCommands(): readonly LifecycleCommand[] {
 
 // ── CcgWorkflow 生命周期（design D5，PBT-5）────────────────────────────────────
 
+export const CCG_CONTEXTS: readonly AgentContext[] = ['cc', 'cx'];
+
+export function ccgTargetError(context: AgentContext): string | undefined {
+	return CCG_CONTEXTS.includes(context) ? undefined : `CCG Workflow 不支持 ${AGENT_CONTEXT_LABELS[context]} Agent 接入`;
+}
+
 /** CcgWorkflow 官方非交互安装/接入命令。 */
 export function ccgWorkflowInstallCommands(context: AgentContext, claudeInstallDir: string): readonly LifecycleCommand[] {
-	if (context === 'agy') throw new Error('Antigravity CLI 不支持 CcgWorkflow 接入');
+	const error = ccgTargetError(context);
+	if (error) throw new Error(error);
 	if (context === 'cx') {
 		return [{cmd: 'npx', args: ['--yes', 'ccg-workflow', 'codex-mode', 'install']}];
-	}
-
-	if (context === 'pi') {
-		return [];
 	}
 
 	return [
@@ -83,13 +69,10 @@ export function ccgWorkflowInstallCommands(context: AgentContext, claudeInstallD
 
 /** CcgWorkflow 官方非交互卸载命令。 */
 export function ccgWorkflowUninstallCommands(context: AgentContext): readonly LifecycleCommand[] {
-	if (context === 'agy') throw new Error('Antigravity CLI 不支持 CcgWorkflow 接入');
+	const error = ccgTargetError(context);
+	if (error) throw new Error(error);
 	if (context === 'cx') {
 		return [{cmd: 'npx', args: ['--yes', 'ccg-workflow', 'codex-mode', 'uninstall']}];
-	}
-
-	if (context === 'pi') {
-		return [];
 	}
 
 	return [{cmd: 'npx', args: ['--yes', 'ccg-workflow', 'uninstall']}];

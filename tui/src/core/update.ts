@@ -2,15 +2,22 @@ import {existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSyn
 import {join, dirname, relative} from 'node:path';
 import {tmpdir} from 'node:os';
 import {createHash, randomBytes} from 'node:crypto';
+import {probePiMcpVersion} from './pi-mcp-adapter.js';
 import {fetchAgyLatestVersion} from './agy-update.js';
 import {atomicWrite, readJsonFile} from './fs-utils.js';
 import {claudeDir, claudeJsonPath, ccqDir, resolveHome, settingsPath, skillsDir} from './paths.js';
 import {execCommand, formatCommandInstruction, type ProgressCallback} from './exec.js';
-import {refreshNpmGlobalBinPath} from './npm-path.js';
+import {npmGlobalBinFromPrefix, prependPathForCurrentProcess, refreshNpmGlobalBinPath} from './npm-path.js';
 import {hasUpdate} from './semver.js';
-import {detectTool, ensureNodeVersion, installTool, parseToolVersion, TOOL_DEFINITIONS} from './tools-install.js';
 import {
-	DSH_PACKAGE_NAME,
+	detectTool,
+	ensureNodeVersion,
+	installTool,
+	installCodeGraphIntegration,
+	parseToolVersion,
+	TOOL_DEFINITIONS
+} from './tools-install.js';
+import {
 	DSH_TOOL_ID,
 	detectDshLifecycle,
 	dshCanUpdate,
@@ -19,7 +26,7 @@ import {
 	type DshDetectionDeps,
 	type DshLifecycleProjection
 } from './dsh-lifecycle.js';
-import {codeGraphInstallCommands, gitNexusSetupCommands, gitNexusFailureDiagnostic} from './tools-lifecycle.js';
+import {gitNexusSetupCommands, gitNexusFailureDiagnostic} from './tools-lifecycle.js';
 import {
 	hasCodeGraphIntegration,
 	installedCodeGraphContexts,
@@ -55,6 +62,7 @@ export type UpdateComponent = {
 	readonly latestVersion: string;
 	readonly hasUpdate: boolean | null;
 	readonly statusHint?: string;
+	readonly piMcp?: Awaited<ReturnType<typeof probePiMcpVersion>>;
 	readonly lifecycle?: DshLifecycleProjection;
 };
 
@@ -66,7 +74,7 @@ const NPM_COMPONENT_MAP: Record<string, string> = Object.fromEntries(
 	TOOL_DEFINITIONS.filter(def => def.npmPackage).map(def => [def.id, def.npmPackage as string])
 );
 
-// CcgWorkflow 包名单一真理源（检测与 applyUpdates 特判共用），派生自 registry，守卫锁定 package='ccg-workflow'
+// CcgWorkflow 非全局安装，始终从 npm view 获取版本。
 const CCG_NPM_PACKAGE = NPM_COMPONENT_MAP['CcgWorkflow'] ?? 'ccg-workflow';
 
 // id → 检测命令映射，派生自 registry：全 registry 组件均含 command/versionArgs。
@@ -269,130 +277,91 @@ async function resolveNpmViewLatest(packageNames: readonly string[], forceRefres
 	}
 
 	const resolved: NpmViewCache = {...(cached ?? {})};
-	for (const packageName of packageNames) {
-		if (!forceRefresh && Object.prototype.hasOwnProperty.call(resolved, packageName)) {
-			continue;
+	// 只并发只读查询，限制同时启动的 npm 进程数；全部结束后统一写缓存。
+	const missing = packageNames.filter(name => !Object.prototype.hasOwnProperty.call(resolved, name));
+	async function worker() {
+		for (let name = missing.shift(); name; name = missing.shift()) {
+			resolved[name] = await npmViewLatestUncached(name);
 		}
-
-		// eslint-disable-next-line no-await-in-loop -- 串行查询，包数量少（≤6），避免并发 npm view 抖动
-		resolved[packageName] = await npmViewLatestUncached(packageName);
 	}
+	await Promise.all(Array.from({length: Math.min(3, missing.length)}, worker));
 
 	writeNpmViewCache(resolved);
 	return resolved;
 }
 
-/**
- * 构建 CcgWorkflow 更新状态（config.toml 本地版本 vs npm view 远程版本）。
- * 对齐 buildNpmComponentStatus 的字段语义：installed/current/latest/hasUpdate。
- */
-async function buildCcgWorkflowStatus(latestByPackage: NpmViewCache): Promise<UpdateComponent> {
-	const local = readCcgLocalVersion();
-	const latest = latestByPackage[CCG_NPM_PACKAGE] || '';
-	const currentVersion = local.version;
-
-	return {
-		id: 'CcgWorkflow',
-		name: 'CcgWorkflow',
-		type: 'npm', // 守卫锁定，applyUpdates 按 package 特判走 npx init
-		package: CCG_NPM_PACKAGE,
-		installed: local.installed,
-		currentVersion,
-		latestVersion: latest || currentVersion,
-		hasUpdate: local.installed ? (latest ? hasUpdate(currentVersion, latest) : false) : null
-	};
-}
-
-async function buildNpmComponentStatus(
+/** 本地探测只跑一次；先发布已知的安装事实，再用同一份事实计算更新。 */
+async function readLocalNpmComponent(
 	id: string,
 	packageName: string,
-	outdated: NpmOutdated,
-	latestByPackage: NpmViewCache,
-	dshLifecycle?: DshLifecycleProjection,
-	exec: typeof execCommand = execCommand
+	lifecycle: DshLifecycleProjection,
+	exec: typeof execCommand
 ): Promise<UpdateComponent> {
+	const base = {id, name: id, type: 'npm' as const, package: packageName, latestVersion: '', hasUpdate: null};
 	if (id === DSH_TOOL_ID) {
-		return buildDshComponentStatus(packageName, outdated, latestByPackage, dshLifecycle);
+		const detail = lifecycle.state === 'managed' || lifecycle.state === 'not-installed' ? '' : lifecycle.diagnostic;
+		const warnings = [detail, lifecycle.prereleaseWarning].filter(Boolean).join(' ');
+		return {
+			...base,
+			name: 'DeepSeek Harness',
+			installed: lifecycle.state === 'managed' || lifecycle.repairRequired,
+			currentVersion: lifecycle.packageVersion || lifecycle.commandVersion,
+			...(warnings ? {statusHint: warnings} : {}),
+			lifecycle
+		};
 	}
 
-	const commandInfo = COMMAND_COMPONENTS[id];
-	const versionInfo = commandInfo
-		? await getCommandVersion(commandInfo.command, commandInfo.versionArgs, exec, commandInfo.reportsVersion)
-		: {installed: false, version: ''};
-	const remote = outdated[packageName];
-	const latestVersion = remote?.latest || latestByPackage[packageName] || versionInfo.version;
-	const versionComparisonUnavailable = commandInfo?.reportsVersion === false;
+	if (id === 'PiCli') {
+		const piMcp = await probePiMcpVersion(exec);
+		return {...base, installed: piMcp.piInstalled, currentVersion: piMcp.version, piMcp};
+	}
 
-	return {
-		id,
-		name: id,
-		type: 'npm',
-		package: packageName,
-		installed: versionInfo.installed,
-		currentVersion: versionInfo.version,
-		latestVersion,
-		hasUpdate: versionInfo.installed
-			? versionComparisonUnavailable
-				? true
-				: latestVersion
-					? hasUpdate(versionInfo.version, latestVersion)
-					: false
-			: null
-	};
+	const command = COMMAND_COMPONENTS[id];
+	const local =
+		id === 'CcgWorkflow'
+			? readCcgLocalVersion()
+			: command
+				? await getCommandVersion(command.command, command.versionArgs, exec, command.reportsVersion)
+				: {installed: false, version: ''};
+	return {...base, installed: local.installed, currentVersion: local.version};
 }
 
-async function buildDshComponentStatus(
-	packageName: string,
-	outdated: NpmOutdated,
-	latestByPackage: NpmViewCache,
-	dshLifecycle?: DshLifecycleProjection
-): Promise<UpdateComponent> {
-	const lifecycle = dshLifecycle ?? (await detectDshLifecycle());
-	const remote = outdated[packageName];
-	const latestVersion = remote?.latest || latestByPackage[packageName] || lifecycle.packageVersion || lifecycle.commandVersion;
-	const currentVersion = lifecycle.packageVersion || lifecycle.commandVersion;
-	const repairable = lifecycle.repairRequired;
-	const installed = lifecycle.state === 'managed' || repairable;
-	const hasUpdate = repairable
-		? true
-		: lifecycle.state === 'managed'
-			? latestVersion
-				? (dshHasUpdate(currentVersion, latestVersion) ?? false)
-				: false
-			: null;
-	const detail = lifecycle.state === 'managed' || lifecycle.state === 'not-installed' ? '' : lifecycle.diagnostic;
-	const warnings = [detail, lifecycle.prereleaseWarning].filter(Boolean).join(' ');
-	return {
-		id: DSH_TOOL_ID,
-		name: 'DeepSeek Harness',
-		type: 'npm',
-		package: DSH_PACKAGE_NAME,
-		installed,
-		currentVersion,
-		latestVersion,
-		hasUpdate,
-		...(warnings ? {statusHint: warnings} : {}),
-		lifecycle
-	};
+function withNpmLatest(component: UpdateComponent, outdated: NpmOutdated, latestByPackage: NpmViewCache): UpdateComponent {
+	const {id, currentVersion, lifecycle} = component;
+	const name = component.package;
+	if (!name) return component;
+	// CcgWorkflow 不是全局包，不能使用 npm outdated -g 的结果。
+	const remote = id === 'CcgWorkflow' ? latestByPackage[name] : outdated[name]?.latest || latestByPackage[name];
+	const latestVersion = remote || currentVersion;
+	let available: boolean | null = null;
+	if (lifecycle) {
+		if (lifecycle.repairRequired) available = true;
+		else if (lifecycle.state === 'managed') available = dshHasUpdate(currentVersion, latestVersion) ?? false;
+	} else if (component.installed) {
+		if (COMMAND_COMPONENTS[id]?.reportsVersion === false) available = true;
+		else if (id === 'CcgWorkflow' && !remote) available = false;
+		else available = latestVersion ? hasUpdate(currentVersion, latestVersion) : false;
+	}
+	return {...component, latestVersion, hasUpdate: available};
 }
 
-/** 远程版本来自官方安装脚本的 manifest；未安装不联网，取不到时 hasUpdate=null（卡片统一显示“无法检测更新”）。 */
-async function buildAntigravityStatus(
-	exec: typeof execCommand = execCommand,
-	fetchImpl?: typeof fetch
-): Promise<UpdateComponent> {
+/** 未安装不联网，取不到 manifest 时 hasUpdate=null。 */
+async function buildAntigravityStatus(exec: typeof execCommand, deps: CliToolDetectionDeps): Promise<UpdateComponent> {
 	const versionInfo = await getCommandVersion('agy', ['--version'], exec);
-	const latest = versionInfo.installed ? await fetchAgyLatestVersion(fetchImpl) : null;
-	const comparable = latest ? hasUpdate(versionInfo.version, latest) : null;
-	return {
+	const local: UpdateComponent = {
 		id: 'AntigravityCli',
 		name: 'AntigravityCli',
 		type: 'cli',
 		installed: versionInfo.installed,
 		currentVersion: versionInfo.version,
-		latestVersion: comparable === null ? '' : (latest ?? ''),
-		hasUpdate: comparable
+		latestVersion: '',
+		hasUpdate: null
 	};
+	deps.onLocal?.(local);
+	if (!local.installed) return local;
+	const latest = await fetchAgyLatestVersion(deps.fetch);
+	const comparable = hasUpdate(local.currentVersion, latest);
+	return {...local, latestVersion: comparable === null ? '' : (latest ?? ''), hasUpdate: comparable};
 }
 
 /** `agy update` 后重读版本确认结果；退出 0 不等于已更新。 */
@@ -416,6 +385,7 @@ async function updateAntigravity(component: UpdateComponent, exec: typeof execCo
 export type CliToolDetectionDeps = {
 	readonly exec?: typeof execCommand;
 	readonly latestByPackage?: NpmViewCache;
+	readonly onLocal?: (component: UpdateComponent) => void;
 	/** 测试注入：Antigravity manifest 请求。 */
 	readonly fetch?: typeof fetch;
 };
@@ -423,37 +393,35 @@ export type CliToolDetectionDeps = {
 // export 供 tools-manage.ts 的 detectComponents 复用：返回受管 npm/CLI 组件
 // （含 ClaudeCode/Ccline/PiCli/PiWeb/CcgWorkflow/OpenSpec/Trellis/CodeGraph/GitNexus/CodexCli + AntigravityCli + DeepSeekHarness），不含 Skills/MCP。
 export async function checkCliToolUpdates(
-	outdated: NpmOutdated,
+	outdated: NpmOutdated | Promise<NpmOutdated>,
 	forceRefresh = false,
 	deps: CliToolDetectionDeps = {}
 ): Promise<UpdateComponent[]> {
 	const exec = deps.exec ?? execCommand;
-	// 保留调用方进入检测时的 PATH：refreshNpmGlobalBinPath 会前置 npm bin，
-	// 但 DSH 必须按用户原始 PATH 判断外部命令遮蔽，不能被检测准备动作掩盖。
-	const dshLifecycle = await detectDshLifecycle({env: {...process.env}, exec});
-	await refreshNpmGlobalBinPath(undefined, undefined, exec);
-	const latestByPackage = deps.latestByPackage ?? (await resolveNpmViewLatest(Object.values(NPM_COMPONENT_MAP), forceRefresh));
-	const components: UpdateComponent[] = [];
-	for (const [id, packageName] of Object.entries(NPM_COMPONENT_MAP)) {
-		if (id === 'CcgWorkflow') {
-			// 非全局包：config.toml 本地版本 + npm view 远程版本（不依赖 outdated 全局列表）
-			components.push(await buildCcgWorkflowStatus(latestByPackage));
-		} else {
-			components.push(
-				await buildNpmComponentStatus(
-					id,
-					packageName,
-					outdated,
-					latestByPackage,
-					id === DSH_TOOL_ID ? dshLifecycle : undefined,
-					exec
-				)
-			);
-		}
-	}
+	const [components, remote] = await Promise.all([
+		detectLocalTools(exec, deps),
+		Promise.resolve(outdated).then(async global => {
+			const packages = Object.values(NPM_COMPONENT_MAP).filter(name => name === CCG_NPM_PACKAGE || !global[name]?.latest);
+			const latest = deps.latestByPackage ?? (await resolveNpmViewLatest(packages, forceRefresh));
+			return {global, latest};
+		})
+	]);
+	return components.map(item => (item.type === 'npm' ? withNpmLatest(item, remote.global, remote.latest) : item));
+}
 
-	components.push(await buildAntigravityStatus(exec, deps.fetch));
-	return components;
+async function detectLocalTools(exec: typeof execCommand, deps: CliToolDetectionDeps): Promise<UpdateComponent[]> {
+	// DSH 必须先按原始 PATH 判断遮蔽，再复用同一轮 npm prefix，避免重启 npm。
+	const lifecycle = await detectDshLifecycle({env: {...process.env}, exec});
+	const bin = lifecycle.prefix && npmGlobalBinFromPrefix(lifecycle.prefix);
+	if (bin) prependPathForCurrentProcess(bin);
+	else await refreshNpmGlobalBinPath(undefined, undefined, exec);
+
+	const npmTools = Object.entries(NPM_COMPONENT_MAP).map(async ([id, packageName]) => {
+		const local = await readLocalNpmComponent(id, packageName, lifecycle, exec);
+		deps.onLocal?.(local);
+		return local;
+	});
+	return Promise.all([...npmTools, buildAntigravityStatus(exec, deps)]);
 }
 
 async function checkSkillsUpdates(outdated: NpmOutdated): Promise<UpdateComponent[]> {
@@ -683,31 +651,6 @@ function ccgWorkflowUpdateContexts(activeContext: AgentContext = 'cc'): AgentCon
 	return contexts.length > 0 ? contexts : [activeContext];
 }
 
-async function reinstallCodeGraphIntegrations(exec: typeof execCommand, onProgress?: ProgressCallback): Promise<void> {
-	for (const context of installedCodeGraphContexts()) {
-		const [command] = codeGraphInstallCommands(context);
-		if (!command) {
-			continue;
-		}
-
-		onProgress?.({
-			level: 'info',
-			message: `${command.cmd} ${command.args.join(' ')}`,
-			componentId: 'CodeGraph',
-			instruction: formatCommandInstruction(command.cmd, command.args)
-		});
-		const result = await exec(command.cmd, [...command.args], {timeout: 300000});
-		if (result.code !== 0) {
-			throw new Error(`CodeGraph 接入刷新失败 (exit ${result.code})`);
-		}
-
-		if (!hasCodeGraphIntegration(context)) {
-			const label = context === 'cx' ? 'Codex' : 'Claude Code';
-			throw new Error(`CodeGraph ${label} MCP 写入失败`);
-		}
-	}
-}
-
 /**
  * GitNexus 更新后重放官方 setup（npm 更新只换 CLI，编辑器接入需重新写入）。
  * setup 失败即抛错，由 applyUpdates 记为该 item 的 failed，不影响其他组件。
@@ -806,6 +749,8 @@ export async function applyUpdates(
 						? `${component.package}@${component.latestVersion}`
 						: component.package!;
 				const definition = TOOL_DEFINITIONS.find(item => item.id === component.id);
+				// 先检查目标，损坏配置不能被当作未接入而静默跳过。
+				const codeGraphTargets = component.id === 'CodeGraph' ? installedCodeGraphContexts() : [];
 				const isPiTool = definition?.id === 'PiCli' || definition?.id === 'PiWeb';
 				if (isPiTool && definition) {
 					await ensureNodeVersion(definition, exec, onProgress);
@@ -827,8 +772,8 @@ export async function applyUpdates(
 					);
 				}
 
-				if (component.id === 'CodeGraph') {
-					await reinstallCodeGraphIntegrations(exec, onProgress);
+				for (const context of codeGraphTargets) {
+					if (hasCodeGraphIntegration(context)) await installCodeGraphIntegration(context, onProgress, exec);
 				}
 
 				if (component.id === 'GitNexus') {

@@ -1,9 +1,27 @@
 import {existsSync, readFileSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
-import {claudeDir, claudeJsonPath, codexConfigPath, codexDir, settingsPath} from './paths.js';
+import {
+	claudeDir,
+	claudeJsonPath,
+	codexConfigPath,
+	codexDir,
+	piAgentsPath,
+	piMcpConfigPath,
+	piMcpAdapterOverridesPath,
+	settingsPath
+} from './paths.js';
+import {isAgySafePath as isSafePath} from './agy-settings.js';
+import {isAgyMcpActive, readAgyMcpConfig, validateAgyMcpServer, writeAgyMcpServer} from './agy-mcp.js';
+import {
+	readPiMcpAdapterOverride,
+	readPiMcpConfig,
+	removePiMcpOverrideRecord,
+	validatePiMcpServer,
+	writePiMcpOverride
+} from './pi-mcp-adapter.js';
 import {writeJsonAtomic} from './fs-utils.js';
 import {atomicWrite as writeTomlAtomic, deletePath, parse as parseToml, type TomlDocument} from './toml-edit.js';
-import type {AgentContext} from '../state/manage-state.js';
+import {AGENT_CONTEXT_ORDER, type AgentContext} from '../state/manage-state.js';
 
 type JsonObject = Record<string, unknown>;
 
@@ -61,8 +79,71 @@ export function hasCodexCodeGraphIntegration(): boolean {
 	}
 }
 
+// 同名自定义服务不归工具管理所有，尤其不能在整体卸载时误删。
+export function isCodeGraphServer(entry: JsonObject): boolean {
+	return (
+		typeof entry.command === 'string' &&
+		/(?:^|[\\/])codegraph(?:\.cmd|\.exe)?$/i.test(entry.command) &&
+		Array.isArray(entry.args) &&
+		entry.args[0] === 'serve' &&
+		entry.args.includes('--mcp')
+	);
+}
+
+export function readCodeGraphServer(context: 'pi' | 'agy'): JsonObject | undefined {
+	let entry: JsonObject | undefined;
+	if (context === 'pi') {
+		const config = readPiMcpConfig();
+		if (!config.ok) throw new Error(config.detail);
+		entry = config.document.mcpServers.codegraph;
+	} else {
+		const config = readAgyMcpConfig();
+		if (!config.ok) throw new Error(config.error);
+		entry = config.data.mcpServers.codegraph;
+	}
+	if (
+		entry &&
+		(!isCodeGraphServer(entry) || (context === 'pi' ? validatePiMcpServer('codegraph', entry) : validateAgyMcpServer(entry)))
+	) {
+		throw new Error('同名 MCP 配置不是有效的 CodeGraph 服务，请先检查 MCP 设置');
+	}
+	return entry;
+}
+
+export function checkPiCodeGraphPaths(): void {
+	if (![piMcpConfigPath(), piMcpAdapterOverridesPath(), piAgentsPath()].every(path => isSafePath(path))) {
+		throw new Error('Pi CodeGraph 配置路径不可用');
+	}
+}
+
+export function codeGraphRemovalTargets(): AgentContext[] {
+	// 在删除任何一侧前先检查新增的写入目标，避免后续发现损坏文件导致部分卸载。
+	const targets = AGENT_CONTEXT_ORDER.filter(context => {
+		if (context === 'pi' || context === 'agy') return Boolean(readCodeGraphServer(context));
+		return hasCodeGraphIntegration(context);
+	});
+	if (targets.includes('pi')) {
+		checkPiCodeGraphPaths();
+		const override = readPiMcpAdapterOverride();
+		if (!override.ok) throw new Error(override.detail);
+	}
+	return targets;
+}
+
+export function enablePiCodeGraphServer(): void {
+	// 1.6.7 的 Pi target 只补缺失字段，不会移除已有的 enabled:false。
+	const entry = readCodeGraphServer('pi');
+	if (entry?.enabled === false) {
+		const result = writePiMcpOverride('codegraph', true, null, entry, {}, {nativeConfig: true});
+		if (!result.Success) throw new Error(result.Status);
+	}
+}
+
 export function hasCodeGraphIntegration(context: AgentContext): boolean {
-	if (context === 'agy' || context === 'pi') return false;
+	if (context === 'pi' || context === 'agy') {
+		const entry = readCodeGraphServer(context);
+		return context === 'pi' ? Boolean(entry && entry.enabled !== false) : isAgyMcpActive(entry);
+	}
 	return context === 'cx' ? hasCodexCodeGraphIntegration() : hasClaudeCodeGraphIntegration();
 }
 
@@ -112,7 +193,7 @@ export function removeCodexCodeGraphIntegration(): void {
 
 /**
  * 从 Markdown 指令文件中删除 `<!-- CODEGRAPH_START -->` … `<!-- CODEGRAPH_END -->` 注释块。
- * 官方 install 会写入该块（Claude → ~/.claude/CLAUDE.md，Codex → ~/.codex/AGENTS.md）；
+ * 官方 install 会写入该块（Claude → ~/.claude/CLAUDE.md，Codex / Pi → 各自 AGENTS.md）；
  * 逐 Agent 关闭走直删兜底时官方 uninstall 不再执行，需自行清理，否则块会残留。
  * 无文件 / 无块 / 解析失败均 no-op。
  */
@@ -132,9 +213,10 @@ function removeCodeGraphInstructionBlock(mdPath: string): void {
 		return;
 	}
 
-	// 连同块前的空白行一起吃掉，避免留下多余空行；非贪婪到最近的 END 标记。
-	const blockPattern = /\n*[^\n]*<!--\s*CODEGRAPH_START\s*-->[\s\S]*?<!--\s*CODEGRAPH_END\s*-->[^\n]*/g;
-	const cleaned = content.replace(blockPattern, '').replace(/\n{3,}/g, '\n\n');
+	// 只删除独立标记行之间的内容，不改写用户指令中的行内注释和空行。
+	const blockPattern =
+		/^[ \t]*<!--[ \t]*CODEGRAPH_START[ \t]*-->[ \t]*\r?\n[\s\S]*?^[ \t]*<!--[ \t]*CODEGRAPH_END[ \t]*-->[ \t]*(?:\r?\n|$)/gm;
+	const cleaned = content.replace(blockPattern, '');
 	if (cleaned === content) {
 		return;
 	}
@@ -238,8 +320,19 @@ export function removeClaudeCodeGraphSettings(): void {
 
 /** 单侧解除 CodeGraph 集成（直改配置 + 清理指令块，绝不触碰共享 CLI）。 */
 export function removeCodeGraphIntegration(context: AgentContext): void {
-	if (context === 'agy') throw new Error('Antigravity CLI 不支持 CodeGraph 接入');
+	if (context === 'agy') {
+		if (!readCodeGraphServer(context)) return;
+		const result = writeAgyMcpServer('codegraph', undefined);
+		if (!result.ok) throw new Error(result.error);
+		return;
+	}
 	if (context === 'pi') {
+		checkPiCodeGraphPaths();
+		if (readCodeGraphServer(context)) {
+			const result = removePiMcpOverrideRecord('codegraph', true);
+			if (!result.Success) throw new Error(result.Status);
+		}
+		removeCodeGraphInstructionBlock(piAgentsPath());
 		return;
 	}
 
@@ -269,16 +362,7 @@ export function readCodexCcgWorkflowVersion(): string {
 }
 
 export function installedCodeGraphContexts(): AgentContext[] {
-	const contexts: AgentContext[] = [];
-	if (hasClaudeCodeGraphIntegration()) {
-		contexts.push('cc');
-	}
-
-	if (hasCodexCodeGraphIntegration()) {
-		contexts.push('cx');
-	}
-
-	return contexts;
+	return AGENT_CONTEXT_ORDER.filter(hasCodeGraphIntegration);
 }
 
 export function hasClaudeCcgWorkflowMode(): boolean {

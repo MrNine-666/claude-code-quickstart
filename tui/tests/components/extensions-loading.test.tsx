@@ -1,0 +1,147 @@
+import {afterEach, beforeEach, expect, test} from 'bun:test';
+import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {dirname, join} from 'node:path';
+import {act, isValidElement} from 'react';
+import {testRender} from '@opentui/react/test-utils';
+import type {KeyEvent} from '@opentui/core';
+import type {StatusDotProps, CardProps} from '../../src/components/index.js';
+import type {execCommand} from '../../src/core/exec.js';
+import {installedPiPackagePlaceholder, piExtensionUpdateStatus, type PiExtensionPackage} from '../../src/core/extensions.js';
+import {createExtensionsService, type ExtensionsService} from '../../src/services/extensions-service.js';
+import {createInitialExtensionsViewState, type PendingExtensionAction} from '../../src/state/extensions-view-state.js';
+import {ExtensionCard, ExtensionsView} from '../../src/views/extensions/ExtensionsView.js';
+import {handleExtensionsKey} from '../../src/views/extensions/extensions-view-input.js';
+
+let home: string;
+let previousHome: string | undefined;
+beforeEach(() => {
+	previousHome = process.env.CCQ_HOME;
+	home = mkdtempSync(join(tmpdir(), 'ccq-extension-loading-'));
+	process.env.CCQ_HOME = home;
+});
+afterEach(() => {
+	if (previousHome === undefined) delete process.env.CCQ_HOME;
+	else process.env.CCQ_HOME = previousHome;
+	rmSync(home, {recursive: true, force: true});
+});
+
+function manifest(dir: string, name: string, version: string) {
+	mkdirSync(dir, {recursive: true});
+	writeFileSync(join(dir, 'package.json'), JSON.stringify({name, version, pi: {extensions: ['./index.ts']}}));
+}
+
+test('先发布本地清单，下载量与最新版本并行补齐', async () => {
+	manifest(join(home, '.pi/agent/npm/node_modules/@test/extension'), '@test/extension', '1.2.3');
+	manifest(join(home, '.pi/agent/git/github.com/test/local'), 'local', '2.0.0');
+	const view = Promise.withResolvers<void>();
+	const events: string[] = [];
+	const partials: (readonly PiExtensionPackage[])[] = [];
+	const exec: typeof execCommand = async command => {
+		if (command === 'pi') return {code: 0, stdout: JSON.stringify(['npm:@test/extension', 'git:github.com/test/local']), stderr: ''};
+		events.push('view-start');
+		await view.promise;
+		return {code: 0, stdout: JSON.stringify({name: '@test/extension', version: '9.0.0', pi: {extensions: ['./index.ts']}}), stderr: ''};
+	};
+	const result = createExtensionsService({
+		exec,
+		request: async () => {
+			events.push('downloads');
+			return {ok: true, status: 200, json: async () => ({downloads: 7})};
+		}
+	}).loadInstalled(items => partials.push(items));
+	await Bun.sleep(0);
+	expect(events).toEqual(['view-start', 'downloads']);
+	const [npm, git] = partials.at(-1)!;
+	expect(npm).toMatchObject({name: '@test/extension', installedVersion: '1.2.3', version: '', checking: true});
+	expect(git).toMatchObject({installedVersion: '2.0.0'});
+	expect(git?.checking).toBeUndefined();
+	expect(piExtensionUpdateStatus(npm!)).toBe('checking');
+	view.resolve();
+	const final = await result;
+	expect(final[0]).toMatchObject({version: '9.0.0', monthlyDownloads: 7});
+	expect(final[0]?.checking).toBeUndefined();
+});
+
+function press(key: string, installed: readonly PiExtensionPackage[], searchResults?: readonly PiExtensionPackage[]) {
+	const actions: PendingExtensionAction[] = [];
+	const confirmations: PendingExtensionAction[] = [];
+	let checking = 0;
+	const state = {...createInitialExtensionsViewState(), loading: false, installed, ...(searchResults ? {query: 'x', searchResults} : {})};
+	handleExtensionsKey(
+		{name: key, preventDefault: () => {}} as unknown as KeyEvent,
+		state,
+		{
+			dispatch: () => {},
+			onSearch: () => {},
+			onOpenExternal: () => {},
+			onOpenConfirm: action => confirmations.push(action),
+			onRunConfirm: action => actions.push(action),
+			onChecking: () => checking++,
+			onExitToNav: () => {}
+		},
+		installed
+	);
+	return {actions, confirmations, checking};
+}
+
+test('检查中的扩展不参与更新，但可以卸载；搜索结果使用商店最新版本', () => {
+	const local = {...installedPiPackagePlaceholder('npm:ext'), installedVersion: '1.0.0', checking: true};
+	expect(press('enter', [local])).toEqual({actions: [], confirmations: [], checking: 1});
+	expect(press('a', [local, {...local, name: 'other', source: 'npm:other', checking: undefined, version: '2.0.0'}])).toEqual({
+		actions: [],
+		confirmations: [],
+		checking: 1
+	});
+	expect(press('d', [local]).confirmations).toHaveLength(1);
+	const remote = {...local, installed: false, checking: undefined, version: '2.0.0'};
+	expect(press('enter', [local], [remote]).actions).toEqual([{kind: 'update', name: 'ext', source: 'npm:ext'}]);
+});
+
+test('卡片显示检查中，而不是无法检测更新', () => {
+	const item = {...installedPiPackagePlaceholder('npm:ext'), installedVersion: '1.0.0', checking: true};
+	const card = ExtensionCard({item, installed: true, focused: false, width: 48});
+	if (!isValidElement<CardProps>(card) || !isValidElement<StatusDotProps>(card.props.titleRight)) throw new Error('Missing badge');
+	expect(card.props.titleRight.props).toEqual({kind: 'unknown', label: '1.0.0 · 检查更新中'});
+});
+
+test('页面在远程检查完成前显示已安装扩展和搜索框', async () => {
+	const pending = Promise.withResolvers<readonly PiExtensionPackage[]>();
+	const local = {...installedPiPackagePlaceholder('npm:fast-ext'), installedVersion: '1.0.0', checking: true};
+	const service = {
+		loadInstalled: publish => {
+			publish?.([local]);
+			return pending.promise;
+		},
+		search: async () => ({items: [], page: 0, pageSize: 20, total: 0, hasPrevious: false, hasNext: false}),
+		inspect: async () => null,
+		install: async () => ({ok: false, error: 'unused'}),
+		update: async () => {},
+		remove: async () => {},
+		installMcpAdapter: async () => ({ok: false, error: 'unused'})
+	} satisfies ExtensionsService;
+	const setup = await testRender(
+		<ExtensionsView
+			active
+			agentContext="pi"
+			contentWidth={100}
+			service={service}
+			onBusyStateChange={() => {}}
+			onExitToNav={() => {}}
+		/>,
+		{width: 110, height: 30}
+	);
+	try {
+		for (let i = 0; i < 4; i++) await act(async () => await setup.renderOnce());
+		const frame = setup.captureCharFrame();
+		expect(frame).toContain('fast-ext');
+		expect(frame).toContain('检查更新中');
+		expect(frame).toContain('搜索');
+		expect(frame).not.toContain('正在读取已安装');
+		pending.resolve([{...local, checking: undefined, version: '1.0.0'}]);
+		for (let i = 0; i < 4; i++) await act(async () => await setup.renderOnce());
+		expect(setup.captureCharFrame()).not.toContain('检查更新中');
+	} finally {
+		act(() => setup.renderer.destroy());
+	}
+});

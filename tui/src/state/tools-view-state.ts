@@ -49,8 +49,8 @@ export type ToolsViewState = {
 	readonly uninstallTarget?: ComponentId;
 	/** select-inject-target：按 AGENT_CONTEXT_ORDER 选择目标。 */
 	readonly injectTargetIndex: number;
-	/** Modal 内草稿开关状态：进入 Modal 时复制 injectByAgent 的 integrated 快照，空格切换、Enter 应用前不落盘。 */
-	readonly injectDraft?: Readonly<Record<AgentContext, boolean>>;
+	/** 只保留用户改过的目标；未触碰的开关随后台检测结果更新。 */
+	readonly injectDraft?: Readonly<Partial<Record<AgentContext, boolean>>>;
 	readonly errorText?: string;
 	readonly progressByComponent: Readonly<Record<string, string>>;
 	readonly progressLevelByComponent: Readonly<Record<string, ProgressLevel>>;
@@ -73,7 +73,7 @@ export type ToolsViewAction =
 	| {readonly type: 'components-loaded'; readonly components: readonly ManagedComponent[]}
 	| {readonly type: 'detection-error'; readonly error: string}
 	| {readonly type: 'nav'; readonly delta: number}
-	| {readonly type: 'open-inject-target'; readonly draft: Readonly<Record<AgentContext, boolean>>}
+	| {readonly type: 'open-inject-target'}
 	| {readonly type: 'inject-target-nav'; readonly delta: number}
 	| {readonly type: 'inject-target-toggle'}
 	| {readonly type: 'request-uninstall'}
@@ -168,11 +168,14 @@ export function injectTargetContext(state: ToolsViewState): AgentContext {
 	return AGENT_CONTEXT_ORDER[state.injectTargetIndex] ?? 'cc';
 }
 
-/** 从组件双侧 inject 快照构造 Modal 初始草稿（integrated → 开）。 */
-export function initialInjectDraft(component: SharedManagedComponent): Record<AgentContext, boolean> {
-	return Object.fromEntries(
-		AGENT_CONTEXT_ORDER.map(context => [context, Boolean(component.injectByAgent?.[context]?.integrated)])
-	) as Record<AgentContext, boolean>;
+/** 仅比较显式草稿；失去 Pi 能力时仍允许移除现有接入。 */
+export function pendingInjectChanges(component: SharedManagedComponent, draft: NonNullable<ToolsViewState['injectDraft']>) {
+	return AGENT_CONTEXT_ORDER.flatMap(ctx => {
+		const desired = draft[ctx];
+		const snapshot = component.injectByAgent?.[ctx];
+		if (desired === undefined || !snapshot || desired === snapshot.integrated || (desired && snapshot.statusHint)) return [];
+		return [{ctx, desired}];
+	});
 }
 
 export function latestActiveProgressTask(
@@ -251,15 +254,12 @@ export function reduceToolsViewState(state: ToolsViewState, action: ToolsViewAct
 			if (!current) {
 				return state;
 			}
-			// 进入 Modal 用当前实际注入态初始化草稿；空格切换草稿，Enter 前不落盘。
-			const inject = current.injectByAgent;
+
 			return {
 				...state,
 				mode: 'select-inject-target',
 				injectTargetIndex: 0,
-				injectDraft: Object.fromEntries(
-					AGENT_CONTEXT_ORDER.map(context => [context, Boolean(inject?.[context]?.integrated)])
-				) as Record<AgentContext, boolean>,
+				injectDraft: {},
 				errorText: undefined
 			};
 		}
@@ -268,7 +268,7 @@ export function reduceToolsViewState(state: ToolsViewState, action: ToolsViewAct
 			if (state.mode !== 'select-inject-target') {
 				return state;
 			}
-			// 上下选择首尾相接（loop）：两侧（Claude Code / Codex）循环，避免边界卡死。
+			// 上下选择首尾相接。
 			const targetCount = AGENT_CONTEXT_ORDER.length;
 			return {
 				...state,
@@ -282,13 +282,13 @@ export function reduceToolsViewState(state: ToolsViewState, action: ToolsViewAct
 			}
 			const target = AGENT_CONTEXT_ORDER[state.injectTargetIndex] ?? 'cc';
 			const current = cursorComponent(state) as SharedManagedComponent | undefined;
-			if (current?.injectByAgent?.[target]?.statusHint) {
-				return state;
-			}
-			return {
-				...state,
-				injectDraft: {...state.injectDraft, [target]: !state.injectDraft[target]}
-			};
+			const snapshot = current?.injectByAgent?.[target];
+			if (!snapshot || (snapshot.statusHint && !snapshot.integrated && state.injectDraft[target] === undefined)) return state;
+			const injectDraft = {...state.injectDraft};
+			const desired = !(injectDraft[target] ?? snapshot.integrated);
+			if (desired === snapshot.integrated) delete injectDraft[target];
+			else injectDraft[target] = desired;
+			return {...state, injectDraft};
 		}
 
 		case 'request-uninstall': {

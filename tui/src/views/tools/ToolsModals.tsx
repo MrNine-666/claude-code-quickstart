@@ -54,12 +54,19 @@ export function ToolsInjectTargetModal({view}: {readonly view: ToolsViewState}) 
 		>
 			<box flexDirection="column">
 				{AGENT_CONTEXT_ORDER.map(ctx => {
-					const enabled = Boolean(draft?.[ctx]);
 					const focused = ctx === selected;
 					const snapshot = shared?.injectByAgent?.[ctx];
+					const enabled = draft?.[ctx] ?? snapshot?.integrated;
 					const version = snapshot?.version;
-					const unsupported = Boolean(snapshot?.statusHint);
-					const stateLabel = unsupported ? '⊘ 不支持' : enabled ? (version ? `● 已安装 ${version}` : '● 已安装') : '○ 卸载';
+					const unsupported = Boolean(snapshot?.statusHint) && draft?.[ctx] !== false;
+					const installedLabel = version ? `● 已安装 ${version}` : '● 已安装';
+					const unavailableLabel = shared?.id === 'CodeGraph' ? snapshot?.statusHint : '不支持';
+					const stateLabel = unsupported
+						? `⊘ ${snapshot?.integrated ? '已配置 · ' : ''}${unavailableLabel}`
+						: enabled
+							? installedLabel
+							: '○ 卸载';
+
 					return (
 						<box key={ctx} flexDirection="row">
 							<text

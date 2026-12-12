@@ -68,13 +68,17 @@ export function ExtensionsView({
 	const taskCancellation = useTaskCancellation();
 
 	const reloadInstalled = useCallback(
-		async (query: string, page: number): Promise<void> => {
+		async (query: string, page: number, onLocal?: () => void): Promise<void> => {
 			const installedRequest = ++installedRequestId.current;
 			let searchRequest = 0;
 			const stale = (): boolean =>
 				installedRequest !== installedRequestId.current || (searchRequest !== 0 && searchRequest !== requestId.current);
 			try {
-				const installed = await service.loadInstalled();
+				const installed = await service.loadInstalled(items => {
+					if (stale()) return;
+					dispatch({type: 'installed-loaded', items});
+					onLocal?.();
+				});
 				if (stale()) return;
 				dispatch({type: 'installed-loaded', items: installed});
 				if (!query) return;
@@ -173,6 +177,7 @@ export function ExtensionsView({
 				},
 				onOpenConfirm: action => dispatch({type: 'open-confirm', action}),
 				onAlreadyCurrent: () => toast.info('扩展已是最新版本'),
+				onChecking: () => toast.info('正在检查扩展更新，请稍候'),
 				onRunConfirm: action => {
 					const signal = taskCancellation.start();
 					if (!signal) return;
@@ -211,7 +216,14 @@ export function ExtensionsView({
 	const cardWidth = Math.max(24, Math.floor((gridWidth - 1) / 2));
 	return (
 		<box flexDirection="column" flexGrow={1} minHeight={0}>
-			<ViewHeader title="扩展管理" subtitle="仅管理 Pi 扩展；搜索框 Enter 后查询官方 Pi package 商店" />
+			<ViewHeader
+				title="扩展管理"
+				subtitle={
+					view.installed.some(item => item.checking)
+						? '正在检查已安装扩展的更新…'
+						: '仅管理 Pi 扩展；搜索框 Enter 后查询官方 Pi package 商店'
+				}
+			/>
 			{/* 加载中不渲染搜索框：否则用户可在安装列表未就绪时提交搜索，抢走安装列表的请求。 */}
 			{view.loading ? (
 				<ListLoadingState message="正在读取已安装的 Pi 扩展..." />
@@ -325,7 +337,15 @@ export function ExtensionCard({
 			title={item.name}
 			titleRight={
 				<StatusDot
-					kind={!installed ? 'notInstalled' : updateStatus === 'available' ? 'updatable' : 'latest'}
+					kind={
+						!installed
+							? 'notInstalled'
+							: updateStatus === 'available'
+								? 'updatable'
+								: updateStatus === 'checking'
+									? 'unknown'
+									: 'latest'
+					}
 					label={
 						!installed
 							? '未安装'
@@ -333,7 +353,9 @@ export function ExtensionCard({
 								? `${installedVersion || '-'} → ${item.version || '-'}`
 								: updateStatus === 'current'
 									? installedVersion || '最新'
-									: `${installedVersion || '已安装'} · 无法检测更新`
+									: updateStatus === 'checking'
+										? `${installedVersion || '已安装'} · 检查更新中`
+										: `${installedVersion || '已安装'} · 无法检测更新`
 					}
 				/>
 			}
@@ -350,10 +372,14 @@ export function ExtensionCard({
 				<text fg={colors.muted} selectionBg={colors.selectionBg} selectionFg={colors.selectionFg} wrapMode="none" truncate>
 					<span fg={colors.primary}>{item.author || '未知作者'}</span>
 					<span fg={colors.muted}>{' · '}</span>
-					<span fg={colors.success}>{`${formatMonthlyDownloads(item.monthlyDownloads)}/月`}</span>
+					<span fg={colors.success}>
+						{item.checking && item.monthlyDownloads === undefined
+							? '…/月'
+							: `${formatMonthlyDownloads(item.monthlyDownloads)}/月`}
+					</span>
 					<span fg={colors.muted}>{' · '}</span>
 					<span fg={colors.muted} attributes={TextAttributes.DIM}>
-						{formatPublishedAge(item.publishedAt)}
+						{item.checking && !item.publishedAt ? '…' : formatPublishedAge(item.publishedAt)}
 					</span>
 				</text>
 				<text fg={colors.muted} selectionBg={colors.selectionBg} selectionFg={colors.selectionFg} wrapMode="none" truncate>
@@ -383,7 +409,7 @@ async function runConfirmed(
 	service: ExtensionsService,
 	action: PendingExtensionAction,
 	dispatch: React.Dispatch<ExtensionsViewAction>,
-	reloadInstalled: (query: string, page: number) => Promise<void>,
+	reloadInstalled: (query: string, page: number, onLocal?: () => void) => Promise<void>,
 	query: string,
 	page: number,
 	signal: AbortSignal
@@ -406,7 +432,8 @@ async function runConfirmed(
 		if (signal.aborted) return;
 		dispatch({type: 'mutation-done'});
 		toast.success(extensionSuccessMessage(action));
-		await reloadInstalled(query, page);
+		// 本机清单刷新后即可结束遮罩，最新版本与下载量在后台补齐。
+		await new Promise<void>(resolve => void reloadInstalled(query, page, resolve).finally(resolve));
 	} catch (reason) {
 		if (signal.aborted) return;
 		const message = errorMessage(reason);

@@ -28,6 +28,8 @@ export type PiExtensionPackage = {
 	readonly version: string;
 	/** Local manifest version; empty when unavailable, never inferred from npm latest. */
 	readonly installedVersion?: string;
+	/** 已读取本机清单，Registry 最新版本仍在查询。 */
+	readonly checking?: boolean;
 	readonly description: string;
 	readonly type: PiPackageResourceKind;
 	readonly resourceTypes: readonly PiPackageResourceKind[];
@@ -44,8 +46,9 @@ export type PiExtensionPackage = {
 };
 
 export function piExtensionUpdateStatus(
-	item: Pick<PiExtensionPackage, 'installedVersion' | 'version'>
-): 'available' | 'current' | 'unknown' {
+	item: Pick<PiExtensionPackage, 'installedVersion' | 'version' | 'checking'>
+): 'available' | 'current' | 'unknown' | 'checking' {
+	if (item.checking) return 'checking';
 	if (!parseSemver(item.installedVersion) || !parseSemver(item.version)) return 'unknown';
 	return semverCompare(item.version, item.installedVersion!) > 0 ? 'available' : 'current';
 }

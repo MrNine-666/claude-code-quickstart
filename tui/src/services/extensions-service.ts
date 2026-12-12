@@ -22,7 +22,8 @@ import {
 } from '../core/extensions.js';
 
 export type ExtensionsService = {
-	readonly loadInstalled: () => Promise<readonly PiExtensionPackage[]>;
+	/** publish 会先收到本机清单，远程元数据补齐后 Promise 返回最终列表。 */
+	readonly loadInstalled: (publish?: (items: readonly PiExtensionPackage[]) => void) => Promise<readonly PiExtensionPackage[]>;
 	readonly search: (query: string, page?: number) => Promise<PiExtensionSearchPage>;
 	readonly inspect: (name: string) => Promise<PiExtensionPackage | null>;
 	readonly install: (name: string, signal?: AbortSignal) => Promise<PiExtensionResult>;
@@ -37,30 +38,41 @@ export function createExtensionsService(deps: ExtensionCommandDeps = {}): Extens
 	// npm 官方请求，测试若要覆盖下载统计则显式注入 request。
 	const metadataRequest = deps.request ?? (exec === execCommand ? requestPiPackageCatalog : undefined);
 	return {
-		loadInstalled: async () => {
+		loadInstalled: async publish => {
 			const sources = await listPiPackages(exec);
-			const packages = await Promise.all(
-				sources.map(async (source): Promise<PiExtensionPackage | null> => {
+			const locals = sources
+				.map(source => {
 					const packageSource = packageSourceFromListEntry(source);
 					const manifest = readInstalledPiPackageManifest(packageSource);
 					const installedVersion = typeof manifest?.version === 'string' && parseSemver(manifest.version) ? manifest.version : '';
 					const localInfo = manifest ? packageFromManifest(manifest, {installed: true, source: packageSource}) : null;
-					if (manifest && !localInfo?.resourceTypes.includes('extension')) return null;
-					let registryInfo: PiExtensionPackage | null = null;
-					if (packageSource.startsWith('npm:')) {
-						try {
-							registryInfo = await inspectPiPackage(packageSource, exec);
-						} catch (error) {
-							// Keep local versions/resources usable when the registry is offline/private.
-							console.error('[extensions] npm 元数据读取失败', packageSource, error);
-						}
-					}
+					return {packageSource, manifest, installedVersion, localInfo, npm: packageSource.startsWith('npm:')};
+				})
+				.filter(({manifest, localInfo}) => !manifest || localInfo?.resourceTypes.includes('extension'));
+			publish?.(
+				locals.map(({packageSource, installedVersion, localInfo, npm}) => ({
+					...(localInfo ?? installedPiPackagePlaceholder(packageSource)),
+					version: '',
+					installed: true,
+					source: packageSource,
+					installedVersion,
+					...(npm ? {checking: true} : {})
+				}))
+			);
+			const packages = await Promise.all(
+				locals.map(async ({packageSource, installedVersion, localInfo, npm}): Promise<PiExtensionPackage | null> => {
+					const [registryInfo, monthlyDownloads] = await Promise.all([
+						npm
+							? inspectPiPackage(packageSource, exec).catch(error => {
+									// Keep local versions/resources usable when the registry is offline/private.
+									console.error('[extensions] npm 元数据读取失败', packageSource, error);
+									return null;
+								})
+							: null,
+						metadataRequest && npm ? fetchPiPackageMonthlyDownloads(packageSource, metadataRequest) : undefined
+					]);
 					if (!localInfo && registryInfo && !registryInfo.resourceTypes.includes('extension')) return null;
 					const packageInfo = localInfo ?? registryInfo ?? installedPiPackagePlaceholder(packageSource);
-					const monthlyDownloads =
-						metadataRequest && packageSource.startsWith('npm:')
-							? await fetchPiPackageMonthlyDownloads(packageSource, metadataRequest)
-							: undefined;
 					return {
 						...packageInfo,
 						...(registryInfo ?? {}),

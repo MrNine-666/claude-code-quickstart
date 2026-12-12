@@ -56,11 +56,11 @@ export function runSkillsDetection(
 	return runner.run(() => detectSkillsForView(exec, onWarning));
 }
 
-// 工具管理检测 runner（Phase 11D）：检测 7 受管组件（ClaudeCode + 6 工具），不聚合 Skills/MCP。
+// 工具管理先发布本地状态，再合并远程版本；不聚合 Skills/MCP。
 export function createToolsDetectionRunner(onChange: DetectionStateSink<ManagedComponent[]>): DetectionRunner<ManagedComponent[]> {
 	return createDetectionRunner(createInitialDetectionState<ManagedComponent[]>(), onChange);
 }
 
 export function runToolsDetection(runner: DetectionRunner<ManagedComponent[]>, options: DetectionRunOptions = {}): Promise<unknown> {
-	return runner.run(() => detectComponents(undefined, options.forceRefresh === true));
+	return runner.run(publish => detectComponents(undefined, options.forceRefresh === true, publish));
 }

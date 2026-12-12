@@ -1,8 +1,12 @@
-import {readFileSync, existsSync} from 'node:fs';
+import {readFileSync, existsSync, mkdtempSync, rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {AGY_MCP_NOT_DETECTED, agyMcpDetected, validateAgyMcpServer, writeAgyMcpServer} from './agy-mcp.js';
+import {detectPiMcpNative, piMcpDisplayReason} from './pi-mcp-adapter.js';
 import {execCommand, formatCommandInstruction, type ProgressCallback} from './exec.js';
-import {atomicWrite} from './fs-utils.js';
-import {claudeDir, claudeJsonPath, settingsPath} from './paths.js';
-import type {AgentContext} from '../state/manage-state.js';
+import {atomicWrite, readJsonFileStrict} from './fs-utils.js';
+import {claudeDir, claudeJsonPath, piAgentDir, settingsPath} from './paths.js';
+import {AGENT_CONTEXT_LABELS, type AgentContext} from '../state/manage-state.js';
 import {
 	codeGraphInstallCommands,
 	ccgWorkflowInstallCommands,
@@ -10,7 +14,15 @@ import {
 	gitNexusFailureDiagnostic,
 	GITNEXUS_INSTALL_PACKAGE_SPEC
 } from './tools-lifecycle.js';
-import {hasCodeGraphIntegration, hasCodexCcgWorkflowMode, readCodexCcgWorkflowVersion} from './tools-integrations.js';
+import {
+	checkPiCodeGraphPaths,
+	enablePiCodeGraphServer,
+	isCodeGraphServer,
+	hasCodeGraphIntegration,
+	hasCodexCcgWorkflowMode,
+	readCodeGraphServer,
+	readCodexCcgWorkflowVersion
+} from './tools-integrations.js';
 import {refreshNpmGlobalBinPath} from './npm-path.js';
 import {DSH_TOOL_ID, detectDshLifecycle, installDsh, type DshDetectionDeps, type DshLifecycleProjection} from './dsh-lifecycle.js';
 
@@ -406,33 +418,72 @@ async function ensureCodeGraphCli(
 	await installNpmPackage(definition, onProgress, exec);
 }
 
-/** CodeGraph 后置：CLI 就绪后非交互接入当前 Agent。 */
-async function postInstallCodeGraph(
+/** Antigravity 官方 target 会回退或清理旧 IDE 文件，并整体替换同名配置。
+ * 让它在临时 HOME 生成原生条目，再只合并到 App/CLI 共用的 mcp_config.json。 */
+async function installAgyCodeGraph(run: (env: NodeJS.ProcessEnv) => Promise<void>, onProgress?: ProgressCallback): Promise<void> {
+	const home = mkdtempSync(join(tmpdir(), 'ccq-codegraph-'));
+	try {
+		const path = join(home, '.gemini', 'config', 'mcp_config.json');
+		atomicWrite(path, '{}');
+		await run({...process.env, HOME: home, USERPROFILE: home});
+		const generated = readJsonFileStrict<{mcpServers?: {codegraph?: JsonObject}}>(path);
+		const entry = generated.status === 'valid' ? generated.value?.mcpServers?.codegraph : undefined;
+		if (!isObject(entry) || validateAgyMcpServer(entry) || !isCodeGraphServer(entry)) {
+			throw new Error('CodeGraph 未生成 Antigravity MCP 配置，请检查 CLI 版本');
+		}
+		if (!agyMcpDetected()) throw new Error(AGY_MCP_NOT_DETECTED);
+		const next = {...entry, ...readCodeGraphServer('agy')};
+		delete next.disabled;
+		const result = writeAgyMcpServer('codegraph', next);
+		if (!result.ok) throw new Error(result.error);
+	} finally {
+		try {
+			rmSync(home, {recursive: true, force: true});
+		} catch {
+			onProgress?.({level: 'warning', componentId: 'CodeGraph', message: 'CodeGraph 临时目录清理失败'});
+		}
+	}
+}
+
+/** 安装与更新复用同一条接入路径。先预检目标，避免在无法接入时安装共享 CLI。 */
+export async function installCodeGraphIntegration(
 	context: AgentContext,
-	onProgress?: ProgressCallback,
-	exec: typeof execCommand = execCommand
+	onProgress: ProgressCallback | undefined,
+	exec: typeof execCommand,
+	installDefinition?: ToolDefinition
 ): Promise<void> {
+	if (context === 'pi') {
+		checkPiCodeGraphPaths();
+		const fact = await detectPiMcpNative(exec);
+		if (!fact.supported) throw new Error(piMcpDisplayReason(fact.reason ?? 'pi-not-detected'));
+		readCodeGraphServer('pi');
+	} else if (context === 'agy') {
+		if (!agyMcpDetected()) throw new Error(AGY_MCP_NOT_DETECTED);
+		readCodeGraphServer('agy');
+	}
+	if (installDefinition) await ensureCodeGraphCli(installDefinition, onProgress, exec);
 	const [command] = codeGraphInstallCommands(context);
-	if (!command) {
-		return;
+	const label = AGENT_CONTEXT_LABELS[context];
+	if (!command) throw new Error(`CodeGraph 缺少 ${label} 接入命令`);
+	const run = async (env?: NodeJS.ProcessEnv) => {
+		const instruction = formatCommandInstruction(command.cmd, command.args);
+		onProgress?.({level: 'info', message: instruction, componentId: 'CodeGraph', instruction});
+		const result = await exec(command.cmd, [...command.args], {timeout: INSTALL_TIMEOUT_MS, env});
+		if (result.code !== 0) {
+			throw new Error(friendlyError(result.stderr || result.stdout, `CodeGraph ${label} 接入失败 (exit ${result.code})`));
+		}
+	};
+
+	if (context === 'pi') {
+		await run({...process.env, PI_CODING_AGENT_DIR: piAgentDir()});
+		enablePiCodeGraphServer();
+	} else if (context === 'agy') {
+		await installAgyCodeGraph(run, onProgress);
+	} else {
+		await run();
 	}
 
-	onProgress?.({
-		level: 'info',
-		message: `${command.cmd} ${command.args.join(' ')}`,
-		componentId: 'CodeGraph',
-		instruction: formatCommandInstruction(command.cmd, command.args)
-	});
-	const result = await exec(command.cmd, [...command.args], {timeout: INSTALL_TIMEOUT_MS});
-	if (result.code !== 0) {
-		const label = context === 'cx' ? 'Codex' : 'Claude Code';
-		throw new Error(friendlyError(result.stderr || result.stdout, `CodeGraph ${label} 接入失败 (exit ${result.code})`));
-	}
-
-	if (!hasCodeGraphIntegration(context)) {
-		const label = context === 'cx' ? 'Codex' : 'Claude Code';
-		throw new Error(`CodeGraph ${label} 接入 postflight 检测失败`);
-	}
+	if (!hasCodeGraphIntegration(context)) throw new Error(`CodeGraph ${label} 接入 postflight 检测失败`);
 }
 
 /** GitNexus 后置：CLI 就绪后一次性接入 Claude Code + Codex（上游整体 setup，无 per-Agent 语义）。 */
@@ -637,10 +688,6 @@ export async function installTool(
 
 	const exec = deps.exec ?? execCommand;
 	try {
-		if ((context === 'pi' || context === 'agy') && (id === 'CcgWorkflow' || id === 'CodeGraph')) {
-			return {id, success: false, error: `${definition.name} 不支持 ${context === 'agy' ? 'Antigravity CLI' : 'Pi'} Agent 接入`};
-		}
-
 		let installedVersion: string | undefined;
 		let dshLifecycle: DshLifecycleProjection | undefined;
 		switch (definition.kind) {
@@ -667,8 +714,7 @@ export async function installTool(
 				}
 
 				if (definition.id === 'CodeGraph') {
-					await ensureCodeGraphCli(definition, onProgress, exec);
-					await postInstallCodeGraph(context, onProgress, exec);
+					await installCodeGraphIntegration(context, onProgress, exec, definition);
 					break;
 				}
 

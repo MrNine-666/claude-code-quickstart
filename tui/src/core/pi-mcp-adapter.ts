@@ -125,7 +125,10 @@ export function currentPiMcpNativeFact(): PiMcpNativeFact {
 	};
 }
 
-export async function detectPiMcpNative(exec: typeof execCommand = execCommand): Promise<PiMcpNativeFact> {
+/** 工具页复用同一次 pi --version 探测，不覆盖 MCP 页常驻的检测结果。 */
+export async function probePiMcpVersion(
+	exec: typeof execCommand
+): Promise<Pick<PiMcpNativeFact, 'piInstalled' | 'version' | 'supported' | 'reason'>> {
 	const definition = TOOL_DEFINITIONS.find(item => item.id === 'PiCli');
 	if (!definition) throw new Error('Pi CLI registry entry missing');
 	let versionOutput = '';
@@ -138,14 +141,16 @@ export async function detectPiMcpNative(exec: typeof execCommand = execCommand):
 	const supported =
 		/^(?:pi(?: version)?\s+)?v?\d+\.\d+\.\d+(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/i.test(versionOutput) &&
 		isVersionAtLeast(status.version, PI_MCP_MIN_VERSION);
-	detectedFact = {
+	return {
 		piInstalled: status.installed,
 		version: status.version,
-		overrideReadable: true,
-		configReadable: true,
 		supported: status.installed && supported,
 		...(!status.installed ? {reason: 'pi-not-installed' as const} : !supported ? {reason: 'pi-version-unsupported' as const} : {})
 	};
+}
+
+export async function detectPiMcpNative(exec: typeof execCommand = execCommand): Promise<PiMcpNativeFact> {
+	detectedFact = {...(await probePiMcpVersion(exec)), overrideReadable: true, configReadable: true};
 	return currentPiMcpNativeFact();
 }
 export function resetPiMcpNativeFact(): void {

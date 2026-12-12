@@ -24,21 +24,17 @@ export type ToolsHomeViewProps = {
 };
 
 export function ToolsHomeView({view, detectionStatus, scrollRef, active}: ToolsHomeViewProps) {
+	const waiting = detectionStatus === 'idle' || detectionStatus === 'loading';
 	return (
 		<box flexDirection="column" flexGrow={1}>
-			<ViewHeader title="工具管理" subtitle="管理常用 CLI 工具的安装、更新与卸载" />
-			{renderDetectionNotice(detectionStatus)}
-			{detectionStatus !== 'loading' && detectionStatus !== 'idle' ? renderGrid(view, scrollRef, active) : null}
+			<ViewHeader title="工具管理" subtitle={waiting ? '正在检测安装状态与可用更新…' : '管理常用 CLI 工具的安装、更新与卸载'} />
+			{waiting && !view.loaded ? <ListLoadingState message="检测中..." /> : renderGrid(view, scrollRef, active)}
 		</box>
 	);
 }
 
 export function toolCardId(component: ManagedComponent, index: number): string {
 	return `tools-grid-item-${index}-${component.id}`;
-}
-
-function renderDetectionNotice(status: DetectionState<ManagedComponent[]>['status']): React.ReactNode {
-	return status === 'loading' || status === 'idle' ? <ListLoadingState message="检测中..." /> : null;
 }
 
 function renderGrid(view: ToolsViewState, scrollRef: React.RefObject<ScrollBoxRenderable | null>, active: boolean): React.ReactNode {
@@ -97,7 +93,7 @@ function ToolCard({
 }) {
 	const titleRight =
 		component.id === 'CcgWorkflow' ? (
-			component.hasUpdate === true || status !== 'idle' ? (
+			component.checking === 'local' || component.hasUpdate === true || status !== 'idle' ? (
 				<StatusRight dot={toolStatusDot(component, status)} />
 			) : undefined
 		) : (
@@ -118,20 +114,26 @@ function CardBody({component}: {readonly component: SharedManagedComponent}) {
 	if (component.sharingKind === 'shared-cli-per-agent-inject') {
 		return (
 			<box flexDirection="column">
-				<box flexDirection="row" height={1} overflow="hidden">
-					<InjectBadge
-						label={AGENT_CONTEXT_LABELS.cc}
-						injected={Boolean(component.injectByAgent?.cc?.integrated)}
-						version={component.injectByAgent?.cc?.version}
-					/>
-					<text fg={colors.muted}>{'  '}</text>
-					<InjectBadge
-						label={AGENT_CONTEXT_LABELS.cx}
-						injected={Boolean(component.injectByAgent?.cx?.integrated)}
-						version={component.injectByAgent?.cx?.version}
-					/>
-				</box>
-				<StatusHint text={component.statusHint} />
+				{[0, 2].map(start => {
+					const contexts = component.applicableContexts.slice(start, start + 2);
+					if (!contexts.length) return <StatusHint key={start} text={component.statusHint} />;
+					return (
+						<box key={start} flexDirection="row" height={1} overflow="hidden" gap={2}>
+							{contexts.map(context => {
+								const snapshot = component.injectByAgent?.[context];
+								return (
+									<InjectBadge
+										key={context}
+										label={AGENT_CONTEXT_LABELS[context]}
+										injected={Boolean(snapshot?.integrated)}
+										version={snapshot?.version}
+										unavailable={Boolean(snapshot?.statusHint)}
+									/>
+								);
+							})}
+						</box>
+					);
+				})}
 				<box height={1} overflow="hidden">
 					<DocsLink text={component.description} url={component.docsUrl} />
 				</box>
@@ -176,11 +178,25 @@ function DocsLink({text, url}: {readonly text: string; readonly url?: string}) {
 	);
 }
 
-function InjectBadge({label, injected, version}: {readonly label: string; readonly injected: boolean; readonly version?: string}) {
+function InjectBadge({
+	label,
+	injected,
+	version,
+	unavailable
+}: {
+	readonly label: string;
+	readonly injected: boolean;
+	readonly version?: string;
+	readonly unavailable: boolean;
+}) {
 	const suffix = injected && version ? ` ${version}` : '';
 	return (
-		<text fg={injected ? colors.success : colors.muted} selectionBg={colors.selectionBg} selectionFg={colors.selectionFg}>
-			{`${injected ? '●' : '○'} ${label}${suffix}`}
+		<text
+			fg={unavailable ? colors.warning : injected ? colors.success : colors.muted}
+			selectionBg={colors.selectionBg}
+			selectionFg={colors.selectionFg}
+		>
+			{`${unavailable ? '⊘' : injected ? '●' : '○'} ${label}${suffix}`}
 		</text>
 	);
 }

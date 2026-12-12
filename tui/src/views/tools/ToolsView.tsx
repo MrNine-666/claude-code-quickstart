@@ -4,7 +4,13 @@ import {toast, type BusyOverlayState} from '../../components/index.js';
 import type {DetectionState} from '../../services/async-detection.js';
 import type {DetectionCache} from '../../hooks/use-detection-cache.js';
 import {useTaskCancellation} from '../../hooks/use-task-cancellation.js';
-import {createInitialToolsViewState, reduceToolsViewState, computeColumns, type ToolsViewAction} from '../../state/tools-view-state.js';
+import {
+	createInitialToolsViewState,
+	reduceToolsViewState,
+	computeColumns,
+	resolveToolsPrimaryAction,
+	type ToolsViewAction
+} from '../../state/tools-view-state.js';
 import {
 	projectToolsComponentsAction,
 	createToolsBusyOverlayState,
@@ -64,7 +70,7 @@ export function ToolsView({
 	}, [refreshCache, taskCancellation]);
 
 	useEffect(() => {
-		if (detection.status === 'success') {
+		if (detection.status === 'success' || (detection.status === 'loading' && detection.result)) {
 			dispatch({type: 'components-loaded', components: projectToolsComponentsAction(detection.result ?? [])});
 		}
 		if (detection.status === 'error') {
@@ -130,6 +136,20 @@ export function ToolsView({
 		}
 
 		const intent = resolveToolsGridIntent(key, view, columns);
+		// 占位卡不是“未安装”；本地事实齐备后，只有依赖远程版本的操作需要等候。
+		if (cursorCard?.checking) {
+			const primary = intent.kind === 'primary';
+			const needsVersion =
+				intent.kind === 'update-all' ||
+				(intent.kind === 'update-one' && cursorInjectable) ||
+				(primary && resolveToolsPrimaryAction(cursorCard) === 'latest');
+			const needsLocal = cursorCard.checking === 'local' && (primary || intent.kind === 'request-uninstall');
+			if (needsLocal || needsVersion) {
+				if (detection.status === 'error') toast.error('检测失败，可按 r 重试');
+				else toast.info(needsLocal ? '正在检测安装状态' : '正在检查更新');
+				return;
+			}
+		}
 		switch (intent.kind) {
 			case 'exit':
 				onExitToNav?.();

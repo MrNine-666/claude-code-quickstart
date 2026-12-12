@@ -13,14 +13,18 @@ import {
 import {detectTool, installTool, TOOL_DEFINITIONS, type ToolId, type ToolDefinition} from './tools-install.js';
 import {atomicWrite} from './fs-utils.js';
 import {resolveHome, settingsPath} from './paths.js';
-import type {AgentContext} from '../state/manage-state.js';
+import {AGENT_CONTEXT_LABELS, AGENT_CONTEXT_ORDER, type AgentContext} from '../state/manage-state.js';
 import {
 	codeGraphRemoveCliCommands,
+	CCG_CONTEXTS,
+	ccgTargetError,
 	ccgWorkflowUninstallCommands,
 	gitNexusIntegrationCleanupCommands,
 	type LifecycleCommand
 } from './tools-lifecycle.js';
 import {hasUpdate} from './semver.js';
+import {agyMcpDetected} from './agy-mcp.js';
+import {piMcpDisplayReason, readPiMcpAdapterOverride} from './pi-mcp-adapter.js';
 import {refreshNpmGlobalBinPath} from './npm-path.js';
 import {
 	DSH_TOOL_ID,
@@ -32,8 +36,7 @@ import {
 } from './dsh-lifecycle.js';
 import {
 	hasCodeGraphIntegration,
-	hasClaudeCodeGraphIntegration,
-	hasCodexCodeGraphIntegration,
+	codeGraphRemovalTargets,
 	hasClaudeCcgWorkflowMode,
 	hasCodexCcgWorkflowMode,
 	readCodexCcgWorkflowVersion,
@@ -57,6 +60,8 @@ export type ComponentDefinition = ToolDefinition;
 
 /** 受管组件运行时状态（检测填充静态定义 + 版本/更新字段）。 */
 export type ManagedComponent = ComponentDefinition & {
+	readonly checking?: 'local' | 'updates';
+	readonly piMcp?: UpdateComponent['piMcp'];
 	readonly installed: boolean;
 	readonly currentVersion: string;
 	readonly latestVersion: string;
@@ -127,8 +132,8 @@ export const COMPONENT_META: Readonly<Record<ComponentId, ComponentMeta>> = {
 	PiWeb: {group: 'companion', contexts: ALL_CONTEXTS, sharingKind: 'fully-shared-no-inject'},
 	OpenSpec: {group: 'workflow', contexts: BOTH_CONTEXTS, sharingKind: 'fully-shared-no-inject'},
 	Trellis: {group: 'workflow', contexts: BOTH_CONTEXTS, sharingKind: 'fully-shared-no-inject'},
-	CcgWorkflow: {group: 'workflow', contexts: BOTH_CONTEXTS, sharingKind: 'shared-cli-per-agent-inject'},
-	CodeGraph: {group: 'knowledge-graph', contexts: BOTH_CONTEXTS, sharingKind: 'shared-cli-per-agent-inject'},
+	CcgWorkflow: {group: 'workflow', contexts: CCG_CONTEXTS, sharingKind: 'shared-cli-per-agent-inject'},
+	CodeGraph: {group: 'knowledge-graph', contexts: AGENT_CONTEXT_ORDER, sharingKind: 'shared-cli-per-agent-inject'},
 	// GitNexus 上游只支持按 Agent setup，不支持按 Agent uninstall（`uninstall --force` 清理全部编辑器接入），
 	// 因此采用整体接入/整体卸载，不提供单侧开关。
 	GitNexus: {group: 'knowledge-graph', contexts: BOTH_CONTEXTS, sharingKind: 'fully-shared-no-inject'}
@@ -159,7 +164,7 @@ export type AgentInjectSnapshot = {
 };
 
 /**
- * Tools 共享列表投影项：在 ManagedComponent 上叠加 sharingKind + 双侧 inject。
+ * Tools 共享列表投影项：在 ManagedComponent 上叠加 sharingKind + 各侧 inject。
  * CcgWorkflow 不伪造全局 sharedInstalled（无真·共享 CLI）；CodeGraph sharedInstalled = CLI 可用。
  */
 export type SharedManagedComponent = ManagedComponent & {
@@ -222,19 +227,21 @@ export function visibleComponentDefinitions(context: AgentContext): readonly Com
  * 按 agentContext 过滤可见运行时组件，并对齐分组展示顺序。
  */
 export function filterVisibleComponents(components: readonly ManagedComponent[], context: AgentContext): readonly ManagedComponent[] {
+	const piMcp = components.find(item => item.id === 'PiCli')?.piMcp;
 	return sortComponentsByToolGroup(
 		components
 			.filter(component => isComponentVisible(component.id, context))
-			.map(component => withContextInstallState(component, context))
+			.map(component => withContextInstallState(component, context, piMcp))
 	);
 }
 
 /**
  * Tools 共享列表投影：不按 Header agentContext 过滤；始终返回 COMPONENT_DEFINITIONS 全集顺序。
- * inject 类附 injectByAgent 双侧快照；对侧状态互不塌缩。
+ * inject 类附 injectByAgent 各侧快照；对侧状态互不塌缩。
  */
 export function projectSharedToolComponents(detected: readonly ManagedComponent[]): readonly SharedManagedComponent[] {
 	const byId = new Map(detected.map(component => [component.id, component]));
+	const piMcp = byId.get('PiCli')?.piMcp;
 	const projected = COMPONENT_DEFINITIONS.map(def => {
 		const base = byId.get(def.id) ?? {
 			...def,
@@ -243,34 +250,38 @@ export function projectSharedToolComponents(detected: readonly ManagedComponent[
 			latestVersion: '',
 			hasUpdate: null as boolean | null
 		};
-		return projectOneSharedComponent(base);
+		return projectOneSharedComponent(base, piMcp);
 	});
 	return sortComponentsByToolGroup(projected);
 }
 
-function projectOneSharedComponent(component: ManagedComponent): SharedManagedComponent {
+function codeGraphSnapshot(context: AgentContext, piMcp?: ManagedComponent['piMcp']): AgentInjectSnapshot {
+	let integrated: boolean;
+	try {
+		integrated = hasCodeGraphIntegration(context);
+	} catch {
+		return {context, integrated: false, statusHint: 'MCP 配置异常或同名冲突'};
+	}
+	if (context === 'pi') {
+		if (!readPiMcpAdapterOverride().ok) return {context, integrated: false, statusHint: 'Pi MCP 管理配置异常'};
+		if (!piMcp?.supported) {
+			return {context, integrated, statusHint: piMcpDisplayReason(piMcp?.reason ?? 'pi-not-detected')};
+		}
+	}
+	if (context === 'agy' && !agyMcpDetected()) return {context, integrated: false, statusHint: '请先启动 Antigravity'};
+	return {context, integrated};
+}
+
+function projectOneSharedComponent(component: ManagedComponent, piMcp?: ManagedComponent['piMcp']): SharedManagedComponent {
 	const meta = COMPONENT_META[component.id];
 	const sharingKind = meta.sharingKind;
 	const applicableContexts = meta.contexts;
 
 	if (sharingKind === 'shared-cli-per-agent-inject') {
 		if (component.id === 'CodeGraph') {
-			const injectByAgent = {
-				cc: {
-					context: 'cc' as const,
-					integrated: hasClaudeCodeGraphIntegration()
-				},
-				cx: {
-					context: 'cx' as const,
-					integrated: hasCodexCodeGraphIntegration()
-				},
-				pi: {
-					context: 'pi' as const,
-					integrated: false,
-					statusHint: 'Pi 暂不支持 CodeGraph 接入'
-				},
-				agy: {context: 'agy' as const, integrated: false, statusHint: 'Antigravity CLI 不支持 CodeGraph 接入'}
-			};
+			const injectByAgent = Object.fromEntries(
+				applicableContexts.map(context => [context, codeGraphSnapshot(context, piMcp)])
+			) as Record<AgentContext, AgentInjectSnapshot>;
 			return {
 				...component,
 				sharingKind,
@@ -315,7 +326,10 @@ function projectOneSharedComponent(component: ManagedComponent): SharedManagedCo
 			installed,
 			currentVersion,
 			latestVersion,
-			hasUpdate: installed ? Boolean(latestVersion && installedVersions.some(version => hasUpdate(version, latestVersion))) : null,
+			hasUpdate:
+				installed && !component.checking
+					? Boolean(latestVersion && installedVersions.some(version => hasUpdate(version, latestVersion)))
+					: null,
 			sharingKind,
 			applicableContexts,
 			sharedInstalled: false,
@@ -343,10 +357,14 @@ export function isInjectableComponent(id: ComponentId): boolean {
  * Codex 下必须看 ~/.codex 的真实落盘信号，不能把 Claude Code 或全局 CLI 状态直接复用过来。
  * 仅供 filterVisibleComponents（legacy）使用。
  */
-function withContextInstallState(component: ManagedComponent, context: AgentContext): ManagedComponent {
+function withContextInstallState(component: ManagedComponent, context: AgentContext, piMcp?: ManagedComponent['piMcp']): ManagedComponent {
 	if (component.id === 'CodeGraph') {
-		const label = context === 'cx' ? 'Codex 未接入 CodeGraph' : 'Claude Code 未接入 CodeGraph';
-		return withAgentIntegration(component, hasCodeGraphIntegration(context), label);
+		const snapshot = codeGraphSnapshot(context, piMcp);
+		return withAgentIntegration(
+			component,
+			snapshot.integrated && !snapshot.statusHint,
+			snapshot.statusHint ?? `${AGENT_CONTEXT_LABELS[context]} 未接入 CodeGraph`
+		);
 	}
 
 	if (context === 'cx' && component.id === 'CcgWorkflow') {
@@ -438,32 +456,43 @@ function friendlyError(text: string, fallback: string): string {
  * 复用 update.checkCliToolUpdates（返回受管 npm/CLI 组件：ClaudeCode/Ccline/PiCli/PiWeb/CcgWorkflow/OpenSpec/Trellis/CodeGraph/GitNexus/CodexCli + AntigravityCli + DeepSeekHarness），
  * join COMPONENT_DEFINITIONS 静态字段（description/kind/command 等）。
  */
-export async function detectComponents(onProgress?: ProgressCallback, forceRefresh = false): Promise<ManagedComponent[]> {
+export async function detectComponents(
+	onProgress?: ProgressCallback,
+	forceRefresh = false,
+	publish?: (components: ManagedComponent[]) => void
+): Promise<ManagedComponent[]> {
 	onProgress?.({level: 'info', message: '正在检测组件状态与远程版本...'});
-	const outdated = await getNpmOutdatedGlobal(forceRefresh);
-	const detected = await checkCliToolUpdates(outdated, forceRefresh);
-
-	return COMPONENT_DEFINITIONS.map(def => {
-		const match = detected.find((component: UpdateComponent) => component.id === def.id);
-		if (!match) {
-			return {...def, installed: false, currentVersion: '', latestVersion: '', hasUpdate: null};
+	const local: UpdateComponent[] = [];
+	publish?.(managedComponents(local, true));
+	const detected = await checkCliToolUpdates(getNpmOutdatedGlobal(forceRefresh), forceRefresh, {
+		onLocal: component => {
+			local.push(component);
+			publish?.(managedComponents(local, true));
 		}
+	});
+	return managedComponents(detected);
+}
 
+function managedComponents(detected: readonly UpdateComponent[], checking = false): ManagedComponent[] {
+	return COMPONENT_DEFINITIONS.map(def => {
+		const match = detected.find(component => component.id === def.id);
 		return {
 			...def,
-			installed: match.installed,
-			currentVersion: match.currentVersion,
-			latestVersion: match.latestVersion,
-			hasUpdate: match.hasUpdate,
-			statusHint: match.statusHint,
-			lifecycle: match.lifecycle
+			checking: checking ? (match ? 'updates' : 'local') : undefined,
+			piMcp: match?.piMcp,
+			installed: match?.installed ?? false,
+			currentVersion: match?.currentVersion ?? '',
+			latestVersion: match?.latestVersion ?? '',
+			hasUpdate: match?.hasUpdate ?? null,
+			statusHint: match?.statusHint,
+			lifecycle: match?.lifecycle
 		};
 	});
 }
 
 /**
  * 安装单个组件：统一委派 registry 的 installTool（ClaudeCode 与其余 agent 平权，无特判）。
- * agentContext 决定 CodeGraph 接入目标（claude|codex）与 CcgWorkflow Codex 引导分支；
+ * agentContext 决定 CodeGraph 接入目标与 CcgWorkflow Codex 引导分支；
  * deps.exec 下沉为 installTool 通用注入缝（供测试 mock，含 ClaudeCode npm install + 检测确认）。
  */
 export async function installComponent(
@@ -532,7 +561,7 @@ export type UninstallComponentDeps = {
 	readonly platform?: NodeJS.Platform;
 	// 单侧 eject 目标（Enter 路径）：CodeGraph/CcgWorkflow 默认只解除该 Agent 集成。
 	readonly agentContext?: AgentContext;
-	// d 全量卸载：inject 类解除两侧注入 + 共享 CLI/包；与 agentContext 互斥优先 fullUninstall。
+	// d 全量卸载：inject 类解除各侧注入 + 共享 CLI/包；与 agentContext 互斥优先 fullUninstall。
 	readonly fullUninstall?: boolean;
 };
 
@@ -555,9 +584,8 @@ export async function uninstallComponent(
 
 	const exec = deps.exec ?? execCommand;
 	const context: AgentContext = deps.agentContext ?? 'cc';
-	if ((context === 'pi' || context === 'agy') && isInjectableComponent(id)) {
-		return {id, success: false, error: `${definition.name} 不支持 ${context === 'agy' ? 'Antigravity CLI' : 'Pi'} Agent 接入`};
-	}
+	const targetError = id === 'CcgWorkflow' && ccgTargetError(context);
+	if (targetError) return {id, success: false, error: targetError};
 	if (definition.id === DSH_TOOL_ID) {
 		try {
 			const lifecycle = await (deps.dshDetect ?? detectDshLifecycle)({exec, env: deps.env, platform: deps.platform});
@@ -663,17 +691,13 @@ export async function uninstallComponent(
 	}
 }
 
-/** inject 类全量卸载：两侧注入 + 共享体。 */
+/** inject 类全量卸载：各侧注入 + 共享体。 */
 async function fullUninstallInjectable(id: ComponentId, exec: typeof execCommand, onProgress?: ProgressCallback): Promise<void> {
 	if (id === 'CodeGraph') {
-		// 全量：先直删两侧集成配置（不走官方命令，避免其误删 CLI 打乱顺序），再统一 npm uninstall -g 移除 CLI。
-		if (hasCodeGraphIntegration('cc')) {
-			onProgress?.({level: 'info', message: '解除 Claude Code 的 CodeGraph 集成', componentId: 'CodeGraph'});
-			removeCodeGraphIntegration('cc');
-		}
-		if (hasCodeGraphIntegration('cx')) {
-			onProgress?.({level: 'info', message: '解除 Codex 的 CodeGraph 集成', componentId: 'CodeGraph'});
-			removeCodeGraphIntegration('cx');
+		// 全量：先解除各侧集成，再移除共享 CLI。Pi / agy 也可能有被 MCP 页禁用的条目。
+		for (const context of codeGraphRemovalTargets()) {
+			onProgress?.({level: 'info', message: `解除 ${AGENT_CONTEXT_LABELS[context]} 的 CodeGraph 集成`, componentId: 'CodeGraph'});
+			removeCodeGraphIntegration(context);
 		}
 		await runLifecycleCommands(codeGraphRemoveCliCommands(), exec, 'CodeGraph', onProgress);
 		return;
@@ -699,10 +723,6 @@ export async function injectComponent(
 	if (!isInjectableComponent(id)) {
 		return {id, success: false, error: `${id} 不支持 per-agent 安装`};
 	}
-	if (target === 'pi' || target === 'agy') {
-		return {id, success: false, error: `${id} 不支持 ${target === 'agy' ? 'Antigravity CLI' : 'Pi'} Agent 接入`};
-	}
-
 	return installComponent(id, onProgress, {...deps, agentContext: target});
 }
 
@@ -716,10 +736,6 @@ export async function ejectComponent(
 	if (!isInjectableComponent(id)) {
 		return {id, success: false, error: `${id} 不支持 per-agent 卸载`};
 	}
-	if (target === 'pi' || target === 'agy') {
-		return {id, success: false, error: `${id} 不支持 ${target === 'agy' ? 'Antigravity CLI' : 'Pi'} Agent 接入`};
-	}
-
 	return uninstallComponent(id, onProgress, {...deps, agentContext: target, fullUninstall: false});
 }
 
@@ -728,16 +744,9 @@ async function uninstallCodeGraph(context: AgentContext, onProgress?: ProgressCa
 	// 关键：实测官方 `codegraph uninstall --target=xxx` 会连带卸掉共享 CLI（与其文档不符），
 	// 因此这里绝不调官方命令，改为直接删配置文件（见 removeCodeGraphIntegration），
 	// 只解除单侧 MCP 集成，绝不触碰 CLI。移除 CLI 仅由整体卸载（fullUninstall）路径负责。
-	const label = context === 'cx' ? 'Codex' : 'Claude Code';
+	const label = AGENT_CONTEXT_LABELS[context];
 	onProgress?.({level: 'info', message: `解除 ${label} 的 CodeGraph 集成（直改配置，保留共享 CLI）`, componentId: 'CodeGraph'});
 	removeCodeGraphIntegration(context);
-	if (!hasCodeGraphIntegration('cc') && !hasCodeGraphIntegration('cx')) {
-		onProgress?.({
-			level: 'info',
-			message: '已解除全部 Agent 接入，共享 codegraph CLI 已保留（如需彻底移除请对 CodeGraph 执行整体卸载）',
-			componentId: 'CodeGraph'
-		});
-	}
 }
 
 /** 11.10 npm 全局卸载（ClaudeCode / OpenSpec / CodexCli / Ccline / GitNexus）。 */
