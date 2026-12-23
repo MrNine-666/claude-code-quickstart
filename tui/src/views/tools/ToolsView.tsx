@@ -3,11 +3,12 @@ import {useKeyboard} from '@opentui/react';
 import {toast, type BusyOverlayState} from '../../components/index.js';
 import type {DetectionState} from '../../services/async-detection.js';
 import type {DetectionCache} from '../../hooks/use-detection-cache.js';
+import {useScrollIntoView} from '../../hooks/use-scroll-into-view.js';
 import {useTaskCancellation} from '../../hooks/use-task-cancellation.js';
+import {gridLayout} from '../../utils/grid.js';
 import {
 	createInitialToolsViewState,
 	reduceToolsViewState,
-	computeColumns,
 	resolveToolsPrimaryAction,
 	type ToolsViewAction
 } from '../../state/tools-view-state.js';
@@ -56,7 +57,7 @@ export function ToolsView({
 	const [view, dispatch] = useReducer(reduceToolsViewState, undefined, createInitialToolsViewState);
 	const detection = cache.state;
 	const taskCancellation = useTaskCancellation();
-	const columns = useMemo(() => computeColumns(contentWidth ?? 52), [contentWidth]);
+	const {columns, cardWidth} = gridLayout(contentWidth ?? 52);
 	const scrollRef = useRef<import('@opentui/core').ScrollBoxRenderable>(null);
 
 	// 依赖只取 cache.refresh（引用稳定）而非整个 cache：cache 会随检测 state 变化而重建，
@@ -108,9 +109,7 @@ export function ToolsView({
 
 	useEffect(() => () => onBusyStateChange?.(null), [onBusyStateChange]);
 
-	useEffect(() => {
-		if (scrollRef.current && activeCardId) scrollRef.current.scrollChildIntoView(activeCardId);
-	}, [activeCardId]);
+	useScrollIntoView(scrollRef, activeCardId);
 
 	useKeyboard(keyEvent => {
 		if (!active) return;
@@ -184,6 +183,7 @@ export function ToolsView({
 				view={view}
 				detectionStatus={detection.status as DetectionState<ManagedComponent[]>['status']}
 				scrollRef={scrollRef}
+				cardWidth={cardWidth}
 				active={active && view.mode === 'grid'}
 			/>
 			{view.mode === 'confirm-uninstall' ? (

@@ -1,8 +1,9 @@
-import React, {useEffect, useMemo, useRef} from 'react';
+import React, {useMemo, useRef} from 'react';
 import type {ScrollBoxRenderable} from '@opentui/core';
 import {Card} from './card.js';
 import {colors} from '../theme/index.js';
 import {ThemedScrollbox} from './themed-scrollbox.js';
+import {useScrollIntoView} from '../hooks/use-scroll-into-view.js';
 
 // 卡片纵向列表 + 焦点驱动滚动（OpenTUI 适配）：列表项全部交给官方
 // <scrollbox viewportCulling> 管理可视裁剪，光标移动时用 scrollChildIntoView
@@ -59,13 +60,7 @@ export function ScrollList({
 	const activeItemId = items[safeCursor] ? itemId(items[safeCursor], safeCursor) : null;
 	const renderedItems = useMemo(() => items.map((item, index) => ({item, index, id: itemId(item, index)})), [items]);
 
-	useEffect(() => {
-		if (!ref.current || !activeItemId) {
-			return;
-		}
-
-		ref.current.scrollChildIntoView(activeItemId);
-	}, [activeItemId]);
+	useScrollIntoView(ref, activeItemId);
 
 	if (items.length === 0) {
 		return (

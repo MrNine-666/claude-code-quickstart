@@ -40,7 +40,7 @@ export type ExtensionsViewAction =
 	| {readonly type: 'search-start'; readonly page: number}
 	| {readonly type: 'search-done'; readonly result: PiExtensionSearchPage}
 	| {readonly type: 'search-failed'; readonly error: string}
-	| {readonly type: 'move'; readonly direction: 'up' | 'down' | 'left' | 'right'}
+	| {readonly type: 'move'; readonly direction: 'up' | 'down' | 'left' | 'right'; readonly columns: number}
 	| {readonly type: 'open-confirm'; readonly action: PendingExtensionAction}
 	| {readonly type: 'cancel-confirm'}
 	| {readonly type: 'mutation-start'}
@@ -161,7 +161,7 @@ export function reduceExtensionsViewState(state: ExtensionsViewState, action: Ex
 		case 'move':
 			return state.mode === 'confirm' || state.focus !== 'grid'
 				? state
-				: {...state, cursor: moveGridCursor(state.cursor, visibleExtensions(state).length, action.direction)};
+				: {...state, cursor: moveGridCursor(state.cursor, visibleExtensions(state).length, action.direction, action.columns)};
 		case 'open-confirm':
 			return {...state, mode: 'confirm', pendingAction: action.action, errorText: undefined};
 		case 'cancel-confirm':
@@ -206,13 +206,14 @@ function clampCursor(cursor: number, length: number): number {
 	return length === 0 ? 0 : Math.min(Math.max(cursor, 0), length - 1);
 }
 
-function moveGridCursor(cursor: number, length: number, direction: 'up' | 'down' | 'left' | 'right'): number {
+// 上下移动保持所在列；首行向上、末行向下不动，末行不足一列时落到最后一项。
+function moveGridCursor(cursor: number, length: number, direction: 'up' | 'down' | 'left' | 'right', columns: number): number {
 	if (length === 0) return 0;
 	switch (direction) {
 		case 'up':
-			return clampCursor(cursor - 2, length);
+			return cursor >= columns ? cursor - columns : cursor;
 		case 'down':
-			return clampCursor(cursor + 2, length);
+			return Math.floor(cursor / columns) < Math.floor((length - 1) / columns) ? clampCursor(cursor + columns, length) : cursor;
 		case 'left':
 			return clampCursor(cursor - 1, length);
 		case 'right':

@@ -26,11 +26,10 @@ export function toggleDraftOf(row: McpViewRow): McpToggleDraft {
 	};
 }
 
-export const MCP_GRID_COLUMNS = 2;
 export type McpGridDirection = 'up' | 'down' | 'left' | 'right';
 
-/** 两列 MCP 网格导航；上下保持列位置，并在首尾行循环。 */
-export function moveMcpGridCursor(index: number, length: number, direction: McpGridDirection, columns = MCP_GRID_COLUMNS): number {
+/** MCP 网格导航；上下保持列位置，并在首尾行循环。 */
+export function moveMcpGridCursor(index: number, length: number, direction: McpGridDirection, columns: number): number {
 	if (length <= 0) {
 		return 0;
 	}

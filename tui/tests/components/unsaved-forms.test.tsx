@@ -84,7 +84,7 @@ test('Claude Code 供应商表单：无修改直接返回；有修改时 Esc 继
 test('MCP 表单：修改后 Esc 弹出提示，Enter 保存并返回列表', async () => {
 	const home = createTempHome('ccq-unsaved-mcp-');
 	const {default: McpView} = await import('../../src/views/mcp/McpView.js');
-	const ui = await mount(<McpView active onExitToNav={() => {}} />);
+	const ui = await mount(<McpView active contentWidth={110} onExitToNav={() => {}} />);
 	try {
 		resetToasts();
 		await ui.waitFor(() => !ui.frame().includes('正在读取'));

@@ -28,7 +28,7 @@ function press(key: string, installed: readonly PiExtensionPackage[], searchResu
 		installed,
 		...(searchResults ? {query: 'test', searchResults} : {})
 	};
-	handleExtensionsKey({name: key, preventDefault: () => {}} as unknown as KeyEvent, state, handlers, installed);
+	handleExtensionsKey({name: key, preventDefault: () => {}} as unknown as KeyEvent, state, handlers, installed, 2);
 	return {actions, confirmations, skipped};
 }
 

@@ -18,7 +18,10 @@ const agySkill = join(home.path, '.gemini', 'config', 'skills', 'demo-skill');
 mkdirSync(agySkill, {recursive: true});
 writeFileSync(join(agySkill, 'SKILL.md'), '---\nname: demo-skill\ndescription: demo\n---\n');
 mkdirSync(join(home.path, '.gemini', 'config'), {recursive: true});
-writeFileSync(join(home.path, '.gemini', 'config', 'mcp_config.json'), JSON.stringify({mcpServers: {'agy-native': {command: 'node'}}}));
+writeFileSync(
+	join(home.path, '.gemini', 'config', 'mcp_config.json'),
+	JSON.stringify({mcpServers: Object.fromEntries(['agy-native', 'agy-b', 'agy-c', 'agy-d'].map(name => [name, {command: 'node'}]))})
+);
 const skillsList = JSON.stringify([{name: 'demo-skill', path: agySkill, scope: 'global', agents: ['Antigravity', 'Antigravity CLI']}]);
 
 mock.module('node:child_process', () => ({
@@ -44,6 +47,7 @@ mock.module('node:child_process', () => ({
 }));
 globalThis.fetch = Object.assign(async () => new Response('', {status: 503}), {preconnect: () => {}});
 const {default: App} = await import('../../src/app.js');
+const {resetToasts} = await import('../../src/components/index.js');
 
 function Host() {
 	const renderer = useRenderer();
@@ -132,6 +136,43 @@ try {
 	await enter();
 	capture('Tools');
 	assert(frame().includes('Antigravity CLI'), 'Tools 含 Antigravity CLI 卡片');
+
+	// 拉伸窗口后不按任何键：工具与 MCP 网格都必须按新宽度重排（内容区 = 终端宽度 - 28）。
+	const cardsPerRow = () =>
+		Math.max(
+			...frame()
+				.split('\n')
+				.map(line => (line.match(/╭─{40,}╮/g) ?? []).filter(border => border.length < 100).length)
+		);
+	const resizeTo = async (width: number) => {
+		await act(async () => {
+			resetToasts(); // Toast 会盖住卡片边框，影响列数统计
+			setup.resize(width, 42);
+		});
+		await settle();
+	};
+	for (const [width, columns] of [
+		[80, 1],
+		[130, 2],
+		[170, 3]
+	] as const) {
+		await resizeTo(width);
+		capture(`Tools ${width}`);
+		assert.equal(cardsPerRow(), columns, `Tools 在 ${width} 列终端显示 ${columns} 列`);
+	}
+	await pressEscape();
+	await arrow('down', 4); // MCP
+	await enter();
+	for (const [width, columns] of [
+		[80, 1],
+		[118, 2],
+		[170, 3]
+	] as const) {
+		await resizeTo(width);
+		capture(`MCP ${width}`);
+		assert.equal(cardsPerRow(), columns, `MCP 在 ${width} 列终端显示 ${columns} 列`);
+		assert(frame().includes('● Antigravity') || frame().includes('○ Antigravity'), `MCP 四侧状态在 ${width} 列终端完整显示`);
+	}
 	console.log('Antigravity real App module walk probe passed');
 } finally {
 	act(() => setup.renderer.destroy());

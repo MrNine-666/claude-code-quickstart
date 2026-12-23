@@ -1,6 +1,6 @@
 import {existsSync} from 'node:fs';
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import {useKeyboard, useRenderer} from '@opentui/react';
+import {useKeyboard, useRenderer, useTerminalDimensions} from '@opentui/react';
 import {
 	EditBufferRenderable,
 	TextAttributes,
@@ -224,10 +224,9 @@ export default function App({initialThemeMode, onExit}: AppProps) {
 	const toolsViewServices = useMemo(() => createToolsViewServices(), []);
 	const toolsCache = useDetectionCache(toolsViewServices);
 
-	// 获取终端尺寸（OpenTUI 通过 renderer 获取）
-	const terminalWidth = renderer?.width ?? 80;
-	const terminalHeight = renderer?.height ?? 24;
-	// 右侧内容区可用宽度 = 总宽 - 左侧栏(SIDEBAR_WIDTH) - 右栏边框(2) - paddingX(2)，驱动工具管理网格列数。
+	// 订阅终端尺寸：直接读 renderer.width 不会触发重渲染，拉伸窗口后布局会停在旧尺寸。
+	const {width: terminalWidth, height: terminalHeight} = useTerminalDimensions();
+	// 右侧内容区可用宽度 = 总宽 - 左侧栏(SIDEBAR_WIDTH) - 右栏边框(2) - paddingX(2)，驱动各页卡片网格列数。
 	const contentWidth = Math.max(0, terminalWidth - SIDEBAR_WIDTH - 4);
 
 	const refreshImportedSettings = useCallback((): void => {
@@ -1105,7 +1104,7 @@ function ModuleContent({
 				/>
 			);
 		case 'mcp':
-			return <McpView active={active} onSubModeChange={onSubModeChange} onExitToNav={onExitToNav} />;
+			return <McpView active={active} contentWidth={contentWidth} onSubModeChange={onSubModeChange} onExitToNav={onExitToNav} />;
 		case 'skills':
 			return (
 				<SkillsView

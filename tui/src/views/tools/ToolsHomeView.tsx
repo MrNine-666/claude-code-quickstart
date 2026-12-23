@@ -11,7 +11,8 @@ import {
 } from '../../components/index.js';
 import type {DetectionState} from '../../services/async-detection.js';
 import {AGENT_CONTEXT_LABELS} from '../../state/manage-state.js';
-import {CARD_WIDTH, itemStatusOf, type ComponentItemStatus, type ToolsViewState} from '../../state/tools-view-state.js';
+import {GRID_GAP} from '../../utils/grid.js';
+import {itemStatusOf, type ComponentItemStatus, type ToolsViewState} from '../../state/tools-view-state.js';
 import {colors} from '../../theme/index.js';
 import {groupToolsForHome, toolStatusDot} from './tools-view-actions.js';
 import type {ComponentId, ManagedComponent, SharedManagedComponent} from './tools-view-types.js';
@@ -21,14 +22,15 @@ export type ToolsHomeViewProps = {
 	readonly detectionStatus: DetectionState<ManagedComponent[]>['status'];
 	readonly scrollRef: React.RefObject<ScrollBoxRenderable | null>;
 	readonly active: boolean;
+	readonly cardWidth: number;
 };
 
-export function ToolsHomeView({view, detectionStatus, scrollRef, active}: ToolsHomeViewProps) {
+export function ToolsHomeView({view, detectionStatus, scrollRef, active, cardWidth}: ToolsHomeViewProps) {
 	const waiting = detectionStatus === 'idle' || detectionStatus === 'loading';
 	return (
 		<box flexDirection="column" flexGrow={1}>
 			<ViewHeader title="工具管理" subtitle={waiting ? '正在检测安装状态与可用更新…' : '管理常用 CLI 工具的安装、更新与卸载'} />
-			{waiting && !view.loaded ? <ListLoadingState message="检测中..." /> : renderGrid(view, scrollRef, active)}
+			{waiting && !view.loaded ? <ListLoadingState message="检测中..." /> : renderGrid(view, scrollRef, active, cardWidth)}
 		</box>
 	);
 }
@@ -37,7 +39,12 @@ export function toolCardId(component: ManagedComponent, index: number): string {
 	return `tools-grid-item-${index}-${component.id}`;
 }
 
-function renderGrid(view: ToolsViewState, scrollRef: React.RefObject<ScrollBoxRenderable | null>, active: boolean): React.ReactNode {
+function renderGrid(
+	view: ToolsViewState,
+	scrollRef: React.RefObject<ScrollBoxRenderable | null>,
+	active: boolean,
+	cardWidth: number
+): React.ReactNode {
 	if (view.components.length === 0) {
 		return view.loaded ? <ListEmptyState message="未检测到可管理的组件" /> : null;
 	}
@@ -55,21 +62,16 @@ function renderGrid(view: ToolsViewState, scrollRef: React.RefObject<ScrollBoxRe
 						>
 							{section.label}
 						</text>
-						<box flexDirection="row" flexWrap="wrap">
+						<box flexDirection="row" flexWrap="wrap" columnGap={GRID_GAP}>
 							{section.components.map(component => {
 								const index = view.components.findIndex(item => item.id === component.id);
 								return (
-									<box
-										key={component.id}
-										id={toolCardId(component, index)}
-										marginRight={1}
-										marginBottom={0}
-										flexShrink={0}
-									>
+									<box key={component.id} id={toolCardId(component, index)} marginBottom={0} flexShrink={0}>
 										<ToolCard
 											component={component as SharedManagedComponent}
 											focused={active && index === view.cursor}
 											status={itemStatusOf(view, component.id)}
+											width={cardWidth}
 										/>
 									</box>
 								);
@@ -85,11 +87,13 @@ function renderGrid(view: ToolsViewState, scrollRef: React.RefObject<ScrollBoxRe
 function ToolCard({
 	component,
 	focused,
-	status
+	status,
+	width
 }: {
 	readonly component: SharedManagedComponent;
 	readonly focused: boolean;
 	readonly status: ComponentItemStatus;
+	readonly width: number;
 }) {
 	const titleRight =
 		component.id === 'CcgWorkflow' ? (
@@ -100,7 +104,7 @@ function ToolCard({
 			<StatusRight dot={toolStatusDot(component, status)} />
 		);
 	return (
-		<Card title={component.name} titleRight={titleRight} focused={focused} width={CARD_WIDTH} multiLine>
+		<Card title={component.name} titleRight={titleRight} focused={focused} width={width} multiLine>
 			<CardBody component={component} />
 		</Card>
 	);

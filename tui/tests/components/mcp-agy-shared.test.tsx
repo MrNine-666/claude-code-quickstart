@@ -2,6 +2,7 @@ import {expect, test} from 'bun:test';
 import {act} from 'react';
 import {testRender} from '@opentui/react/test-utils';
 import {McpHomeView, type McpHomeMode} from '../../src/views/mcp/McpHomeView.js';
+import {GRID_MIN_CARD_WIDTH} from '../../src/utils/grid.js';
 import type {McpViewRow} from '../../src/views/mcp/mcp-view-actions.js';
 
 const on = {active: true, disabled: false, supported: true} as const;
@@ -25,6 +26,7 @@ async function frameOf(mode: McpHomeMode, current: McpViewRow = row): Promise<st
 			mode={mode}
 			active
 			loading={false}
+			cardWidth={GRID_MIN_CARD_WIDTH}
 			toggleDraft={{cc: false, cx: false, pi: false, agy: true}}
 			toggleIndex={3}
 			onMove={noop}

@@ -1,10 +1,12 @@
-import React, {useEffect, useRef} from 'react';
+import React, {useRef} from 'react';
 import {TextAttributes, type ScrollBoxRenderable} from '@opentui/core';
 import {useKeyboard} from '@opentui/react';
 import {Card, ListEmptyState, ListLoadingState, Modal, ThemedScrollbox, ViewHeader} from '../../components/index.js';
 import {AGENT_CONTEXT_LABELS, AGENT_CONTEXT_ORDER, type AgentContext} from '../../state/manage-state.js';
+import {useScrollIntoView} from '../../hooks/use-scroll-into-view.js';
 import {colors} from '../../theme/index.js';
-import {MCP_GRID_COLUMNS, type McpGridDirection, type McpToggleDraft, type McpViewRow} from './mcp-view-actions.js';
+import {GRID_GAP} from '../../utils/grid.js';
+import {type McpGridDirection, type McpToggleDraft, type McpViewRow} from './mcp-view-actions.js';
 
 const TOGGLE_MODAL_WIDTH = 60;
 // MCP 在 Antigravity 侧是 App/CLI 共用文件，卡片与开关不沿用 “Antigravity CLI” 上下文名。
@@ -19,6 +21,7 @@ export type McpHomeViewProps = {
 	readonly mode: McpHomeMode;
 	readonly active: boolean;
 	readonly loading: boolean;
+	readonly cardWidth: number;
 	readonly toggleDraft: McpToggleDraft;
 	readonly toggleIndex: number;
 	readonly onMove: (delta: number) => void;
@@ -42,6 +45,7 @@ export function McpHomeView({
 	mode,
 	active,
 	loading,
+	cardWidth,
 	toggleDraft,
 	toggleIndex,
 	onMove,
@@ -65,7 +69,7 @@ export function McpHomeView({
 			) : rows.length === 0 ? (
 				<ListEmptyState message="暂无 MCP Server" />
 			) : (
-				<McpGrid rows={rows} cursor={selectedIndex} active={active && mode === 'list'} />
+				<McpGrid rows={rows} cursor={selectedIndex} active={active && mode === 'list'} cardWidth={cardWidth} />
 			)}
 			{mode === 'select-toggle-target' && current ? (
 				<ToggleTargetModal name={current.Id} row={current} draft={toggleDraft} focusedIndex={toggleIndex} />
@@ -103,40 +107,31 @@ export function McpHomeView({
 	);
 }
 
-function McpGrid({rows, cursor, active}: {readonly rows: readonly McpViewRow[]; readonly cursor: number; readonly active: boolean}) {
+function McpGrid({
+	rows,
+	cursor,
+	active,
+	cardWidth
+}: {
+	readonly rows: readonly McpViewRow[];
+	readonly cursor: number;
+	readonly active: boolean;
+	readonly cardWidth: number;
+}) {
 	const scrollRef = useRef<ScrollBoxRenderable>(null);
 	const safeCursor = rows.length === 0 ? 0 : Math.min(Math.max(cursor, 0), rows.length - 1);
 	const activeCardId = rows[safeCursor] ? mcpCardId(safeCursor) : null;
-	const gridRows = Array.from({length: Math.ceil(rows.length / MCP_GRID_COLUMNS)}, (_, rowIndex) => {
-		const start = rowIndex * MCP_GRID_COLUMNS;
-		return rows.slice(start, start + MCP_GRID_COLUMNS).map((row, offset) => ({row, index: start + offset}));
-	});
-
-	useEffect(() => {
-		if (scrollRef.current && activeCardId) scrollRef.current.scrollChildIntoView(activeCardId);
-	}, [activeCardId]);
+	useScrollIntoView(scrollRef, activeCardId);
 
 	return (
 		<box flexDirection="column" flexGrow={1} minHeight={0}>
 			<ThemedScrollbox ref={scrollRef} style={{flexGrow: 1, minHeight: 0}} viewportCulling scrollY scrollX={false}>
-				<box flexDirection="column">
-					{gridRows.map((row, rowIndex) => (
-						<box key={`mcp-grid-row-${rowIndex}`} flexDirection="row" alignItems="stretch">
-							{row.map(({row: server, index}) => (
-								<box
-									key={server.Id}
-									id={mcpCardId(index)}
-									flexBasis={0}
-									flexGrow={1}
-									minWidth={0}
-									marginRight={index % MCP_GRID_COLUMNS === 0 ? 1 : 0}
-								>
-									<Card title={server.Id} focused={active && index === safeCursor} minHeight={3} multiLine>
-										<AgentStateBadges states={server.injectByAgent} />
-									</Card>
-								</box>
-							))}
-							{row.length < MCP_GRID_COLUMNS ? <box flexBasis={0} flexGrow={1} minWidth={0} /> : null}
+				<box flexDirection="row" flexWrap="wrap" columnGap={GRID_GAP}>
+					{rows.map((server, index) => (
+						<box key={server.Id} id={mcpCardId(index)} flexShrink={0}>
+							<Card title={server.Id} focused={active && index === safeCursor} width={cardWidth} minHeight={3} multiLine>
+								<AgentStateBadges states={server.injectByAgent} />
+							</Card>
 						</box>
 					))}
 				</box>
@@ -160,7 +155,7 @@ function AgentStateBadges({states}: {readonly states: McpViewRow['injectByAgent'
 		<box flexDirection="row" height={1} overflow="hidden">
 			{AGENT_CONTEXT_ORDER.map((ctx, index) => (
 				<React.Fragment key={ctx}>
-					{index > 0 ? <text fg={colors.muted}>{'  '}</text> : null}
+					{index > 0 ? <text fg={colors.muted}> </text> : null}
 					<StateBadge label={MCP_AGENT_LABELS[ctx]} state={states[ctx]} />
 				</React.Fragment>
 			))}

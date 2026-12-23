@@ -26,7 +26,8 @@ export function handleExtensionsKey(
 	keyEvent: KeyEvent,
 	view: ExtensionsViewState,
 	handlers: ExtensionsViewInputHandlers,
-	installed: Parameters<typeof isExtensionInstalled>[1]
+	installed: Parameters<typeof isExtensionInstalled>[1],
+	columns: number
 ): void {
 	if (view.mutating) return;
 	const key = keyEvent.name.toLowerCase();
@@ -80,7 +81,7 @@ export function handleExtensionsKey(
 		key === 'arrowright'
 	) {
 		keyEvent.preventDefault?.();
-		handlers.dispatch({type: 'move', direction: directionOf(key)});
+		handlers.dispatch({type: 'move', direction: directionOf(key), columns});
 		return;
 	}
 

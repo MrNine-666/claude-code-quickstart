@@ -1,6 +1,7 @@
 import React, {useEffect, useState} from 'react';
 import {toast} from '../../components/index.js';
 import {AGENT_CONTEXT_ORDER, type AgentContext} from '../../state/manage-state.js';
+import {gridLayout} from '../../utils/grid.js';
 import {McpFormView} from './McpFormView.js';
 import {McpHomeView} from './McpHomeView.js';
 import {
@@ -23,6 +24,7 @@ import {
 
 export type McpViewProps = {
 	readonly active: boolean;
+	readonly contentWidth: number;
 	readonly onSubModeChange?: (subMode: string) => void;
 	readonly onExitToNav: () => void;
 };
@@ -33,7 +35,8 @@ type McpScreen =
 	| {readonly kind: 'select-toggle-target'; readonly serverId: string}
 	| {readonly kind: 'confirm-remove'; readonly serverId: string};
 
-export default function McpView({active, onSubModeChange, onExitToNav}: McpViewProps) {
+export default function McpView({active, contentWidth, onSubModeChange, onExitToNav}: McpViewProps) {
+	const {columns, cardWidth} = gridLayout(contentWidth);
 	const [loading, setLoading] = useState(true);
 	const [rows, setRows] = useState<readonly McpViewRow[]>([]);
 	const [selected, setSelected] = useState(0);
@@ -111,10 +114,11 @@ export default function McpView({active, onSubModeChange, onExitToNav}: McpViewP
 			mode={screen.kind}
 			active={active}
 			loading={loading}
+			cardWidth={cardWidth}
 			toggleDraft={toggleDraft}
 			toggleIndex={toggleIndex}
-			onMove={delta => setSelected(previous => moveMcpGridCursor(previous, rows.length, delta < 0 ? 'up' : 'down'))}
-			onMoveHorizontal={direction => setSelected(previous => moveMcpGridCursor(previous, rows.length, direction))}
+			onMove={delta => setSelected(previous => moveMcpGridCursor(previous, rows.length, delta < 0 ? 'up' : 'down', columns))}
+			onMoveHorizontal={direction => setSelected(previous => moveMcpGridCursor(previous, rows.length, direction, columns))}
 			onOpenToggle={() => {
 				if (!current) return;
 				setToggleDraft(toggleDraftOf(current));

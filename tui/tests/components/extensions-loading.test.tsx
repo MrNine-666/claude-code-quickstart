@@ -2,7 +2,8 @@ import {afterEach, beforeEach, expect, test} from 'bun:test';
 import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {dirname, join} from 'node:path';
-import {act, isValidElement} from 'react';
+import {act, isValidElement, useMemo} from 'react';
+import {useTerminalDimensions} from '@opentui/react';
 import {testRender} from '@opentui/react/test-utils';
 import type {KeyEvent} from '@opentui/core';
 import type {StatusDotProps, CardProps} from '../../src/components/index.js';
@@ -80,7 +81,8 @@ function press(key: string, installed: readonly PiExtensionPackage[], searchResu
 			onChecking: () => checking++,
 			onExitToNav: () => {}
 		},
-		installed
+		installed,
+		2
 	);
 	return {actions, confirmations, checking};
 }
@@ -103,6 +105,80 @@ test('卡片显示检查中，而不是无法检测更新', () => {
 	const card = ExtensionCard({item, installed: true, focused: false, width: 48});
 	if (!isValidElement<CardProps>(card) || !isValidElement<StatusDotProps>(card.props.titleRight)) throw new Error('Missing badge');
 	expect(card.props.titleRight.props).toEqual({kind: 'unknown', label: '1.0.0 · 检查更新中'});
+});
+
+function ResizableExtensions({count}: {readonly count: number}) {
+	const {width} = useTerminalDimensions();
+	const service = useMemo(
+		() =>
+			({
+				loadInstalled: async () =>
+					Array.from({length: count}, (_, i) => ({
+						...installedPiPackagePlaceholder(`npm:ext-${i}`),
+						installedVersion: '1.0.0',
+						version: '1.0.0'
+					})),
+				search: async () => ({items: [], page: 0, pageSize: 20, total: 0, hasPrevious: false, hasNext: false}),
+				inspect: async () => null,
+				install: async () => ({ok: false, error: 'unused'}),
+				update: async () => {},
+				remove: async () => {},
+				installMcpAdapter: async () => ({ok: false, error: 'unused'})
+			}) satisfies ExtensionsService,
+		[count]
+	);
+	return (
+		<ExtensionsView
+			active
+			agentContext="pi"
+			contentWidth={width}
+			service={service}
+			onBusyStateChange={() => {}}
+			onExitToNav={() => {}}
+		/>
+	);
+}
+
+test('拉伸窗口后列数随宽度变化，不受滚动条影响，选中卡片保持可见', async () => {
+	for (const count of [3, 20]) {
+		const setup = await testRender(<ResizableExtensions count={count} />, {width: 95, height: 24});
+		const settle = async () => {
+			for (let i = 0; i < 6; i++) await act(async () => await setup.renderOnce());
+		};
+		const firstRow = () =>
+			setup
+				.captureCharFrame()
+				.split('\n')
+				.find(line => line.includes('ext-0 '));
+		try {
+			await settle();
+			for (const [width, columns] of [
+				[95, 2],
+				[90, 2],
+				[89, 1],
+				[52, 1],
+				[134, 2],
+				[135, 3],
+				[180, 4]
+			] as const) {
+				await act(async () => setup.resize(width, 24));
+				await settle();
+				expect([count, width, firstRow()?.match(/ext-\d+ .*?1\.0\.0 /g)?.length]).toEqual([count, width, Math.min(columns, count)]);
+			}
+			if (count === 3) continue;
+
+			// 四列时向下两行选中第 9 张；收窄为单列后它被推到很下方，仍须可见。
+			for (let i = 0; i < 2; i++) {
+				await act(async () => setup.mockInput.pressArrow('down'));
+				await settle();
+			}
+			await act(async () => setup.resize(60, 24));
+			await settle();
+			expect(setup.captureCharFrame()).toContain('ext-8 ');
+		} finally {
+			act(() => setup.renderer.destroy());
+		}
+	}
 });
 
 test('页面在远程检查完成前显示已安装扩展和搜索框', async () => {

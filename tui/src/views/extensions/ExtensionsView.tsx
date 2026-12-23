@@ -23,6 +23,7 @@ import {
 import {openExternalFile} from '../../core/open-file.js';
 import {createExtensionsService, type ExtensionsService} from '../../services/extensions-service.js';
 import {AGENT_CONTEXT_LABELS, type AgentContext} from '../../state/manage-state.js';
+import {useScrollIntoView} from '../../hooks/use-scroll-into-view.js';
 import {useTaskCancellation} from '../../hooks/use-task-cancellation.js';
 import {
 	createInitialExtensionsViewState,
@@ -36,6 +37,7 @@ import {
 	type PendingExtensionAction
 } from '../../state/extensions-view-state.js';
 import {colors} from '../../theme/index.js';
+import {GRID_GAP, gridLayout} from '../../utils/grid.js';
 import {handleExtensionsKey} from './extensions-view-input.js';
 
 export type ExtensionsViewProps = {
@@ -60,6 +62,7 @@ export function ExtensionsView({
 }: ExtensionsViewProps) {
 	const service = useMemo(() => injectedService ?? createExtensionsService(), [injectedService]);
 	const isPi = agentContext === 'pi';
+	const {columns, cardWidth} = gridLayout(contentWidth);
 	const [view, dispatch] = useReducer(reduceExtensionsViewState, undefined, createInitialExtensionsViewState);
 	// 搜索请求与安装列表加载必须各用一条序号：共用会让加载中的一次搜索把安装列表结果判成过期，
 	// installed-loaded 永不派发，loading 卡在 true。
@@ -198,7 +201,8 @@ export function ExtensionsView({
 				},
 				onExitToNav
 			},
-			view.installed
+			view.installed,
+			columns
 		);
 	});
 
@@ -212,8 +216,6 @@ export function ExtensionsView({
 	}
 
 	const items = visibleExtensions(view);
-	const gridWidth = Math.max(contentWidth, 49);
-	const cardWidth = Math.max(24, Math.floor((gridWidth - 1) / 2));
 	return (
 		<box flexDirection="column" flexGrow={1} minHeight={0}>
 			<ViewHeader
@@ -282,9 +284,7 @@ function ExtensionGrid({
 }) {
 	const scrollRef = useRef<ScrollBoxRenderable | null>(null);
 	const selectedId = items[cursor] ? extensionCardId(items[cursor]!, cursor) : undefined;
-	useEffect(() => {
-		if (selectedId) scrollRef.current?.scrollChildIntoView(selectedId);
-	}, [selectedId]);
+	useScrollIntoView(scrollRef, selectedId);
 
 	return (
 		<box flexDirection="column" flexGrow={1} minHeight={0}>
@@ -294,15 +294,9 @@ function ExtensionGrid({
 				</text>
 			)}
 			<ThemedScrollbox ref={scrollRef} style={{flexGrow: 1, minHeight: 0}} viewportCulling scrollY scrollX={false}>
-				<box flexDirection="row" flexWrap="wrap" width="100%" flexGrow={1} minWidth={0}>
+				<box flexDirection="row" flexWrap="wrap" columnGap={GRID_GAP}>
 					{items.map((item, index) => (
-						<box
-							key={`${item.source}:${item.name}`}
-							id={extensionCardId(item, index)}
-							width={cardWidth}
-							marginRight={index % 2 === 0 ? 1 : 0}
-							flexShrink={0}
-						>
+						<box key={`${item.source}:${item.name}`} id={extensionCardId(item, index)} width={cardWidth} flexShrink={0}>
 							<ExtensionCard
 								item={item}
 								installed={isExtensionInstalled(item, installed)}

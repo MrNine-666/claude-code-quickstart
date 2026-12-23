@@ -6,18 +6,6 @@ import {AGENT_CONTEXT_ORDER} from './manage-state.js';
 // 工具管理视图状态机：grid + 单侧 inject 目标选择 + 全量卸载确认 + per-item busy。
 // 副作用（exec）由视图层执行后回填；检测由 App 层 cache 注入。
 
-// CARD_WIDTH=44：容纳标题行右上角状态/版本 + 描述文档链接 + 双态徽章行；列数随终端宽度自适应。
-export const CARD_WIDTH = 44;
-export const CARD_GAP = 1;
-
-/** 根据内容区可用宽度计算网格列数（至少 1 列）。 */
-export function computeColumns(contentWidth: number): number {
-	if (contentWidth <= 0) {
-		return 1;
-	}
-	return Math.max(1, Math.floor((contentWidth + CARD_GAP) / (CARD_WIDTH + CARD_GAP)));
-}
-
 export type ToolsViewMode = 'grid' | 'select-inject-target' | 'confirm-uninstall' | 'busy';
 
 export type ComponentAction = 'install' | 'update' | 'uninstall';
