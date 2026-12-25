@@ -154,6 +154,17 @@
       "Category": "Automation",
       "Priority": 11,
       "Recommended": false
+    },
+    "health-vietnam": {
+      "Name": "Health Vietnam",
+      "Description": "双语循证临床指南、WHO 亚太营养健康计算器与 15 语言医疗目录（零认证只读远程 HTTP）",
+      "McpType": "http",
+      "Url": "https://healthvietnam.com/mcp",
+      "CredentialType": "none",
+      "Note": "官方只读远程 MCP（CC BY 4.0，非诊疗用途，请勿发送个人身份健康信息 PHI）；详情见 https://github.com/healthvietnam/healthvietnam.com",
+      "Category": "Health",
+      "Priority": 12,
+      "Recommended": false
     }
   }
 }
