@@ -16,9 +16,11 @@ import {
 import {
 	piPackageDetailsUrl,
 	piPackageUpdateArgs,
+	piPackageTypeFilterLabel,
 	piResourceLabel,
 	piExtensionUpdateStatus,
-	type PiExtensionPackage
+	type PiExtensionPackage,
+	type PiPackageTypeFilter
 } from '../../core/extensions.js';
 import {openExternalFile} from '../../core/open-file.js';
 import {createExtensionsService, type ExtensionsService} from '../../services/extensions-service.js';
@@ -28,10 +30,10 @@ import {useTaskCancellation} from '../../hooks/use-task-cancellation.js';
 import {
 	createInitialExtensionsViewState,
 	extensionsSubMode,
-	findInstalledExtension,
 	isExtensionInstalled,
 	reduceExtensionsViewState,
 	visibleExtensions,
+	withInstalledUpdateInfo,
 	type ExtensionsViewAction,
 	type ExtensionsViewState,
 	type PendingExtensionAction
@@ -71,7 +73,7 @@ export function ExtensionsView({
 	const taskCancellation = useTaskCancellation();
 
 	const reloadInstalled = useCallback(
-		async (query: string, page: number, onLocal?: () => void): Promise<void> => {
+		async (query: string, page: number, typeFilter: PiPackageTypeFilter, onLocal?: () => void): Promise<void> => {
 			const installedRequest = ++installedRequestId.current;
 			let searchRequest = 0;
 			const stale = (): boolean =>
@@ -87,8 +89,8 @@ export function ExtensionsView({
 				if (!query) return;
 
 				searchRequest = ++requestId.current;
-				dispatch({type: 'search-start', page});
-				const result = await service.search(query, page);
+				dispatch({type: 'search-start', page, typeFilter});
+				const result = await service.search(query, page, typeFilter);
 				if (stale()) return;
 				dispatch({type: 'search-done', result});
 			} catch (reason) {
@@ -103,15 +105,15 @@ export function ExtensionsView({
 	);
 
 	const search = useCallback(
-		(page: number, submittedQuery?: string): void => {
+		(page: number, typeFilter: PiPackageTypeFilter = view.typeFilter, submittedQuery?: string): void => {
 			const query = (submittedQuery ?? view.query).trim();
 			if (!query) {
 				dispatch({type: 'focus-grid'});
 				return;
 			}
 			const currentRequest = ++requestId.current;
-			dispatch({type: 'search-start', page});
-			void service.search(query, page).then(
+			dispatch({type: 'search-start', page, typeFilter});
+			void service.search(query, page, typeFilter).then(
 				result => {
 					if (currentRequest === requestId.current) dispatch({type: 'search-done', result});
 				},
@@ -124,7 +126,7 @@ export function ExtensionsView({
 				}
 			);
 		},
-		[service, view.query]
+		[service, view.query, view.typeFilter]
 	);
 	const focusSearch = useCallback((): void => {
 		dispatch({type: 'focus-search'});
@@ -138,7 +140,7 @@ export function ExtensionsView({
 			installedRequestId.current += 1;
 			return;
 		}
-		void reloadInstalled('', 0);
+		void reloadInstalled('', 0, 'all');
 	}, [isPi, onBusyStateChange, reloadInstalled, taskCancellation]);
 
 	useEffect(() => () => onBusyStateChange(null), [onBusyStateChange]);
@@ -194,7 +196,8 @@ export function ExtensionsView({
 							toast.info('已取消扩展操作');
 						}
 					});
-					void runConfirmed(service, action, dispatch, reloadInstalled, view.query.trim(), view.page, signal).finally(() => {
+					const reload = (onLocal: () => void) => reloadInstalled(view.query.trim(), view.page, view.typeFilter, onLocal);
+					void runConfirmed(service, action, dispatch, reload, signal).finally(() => {
 						taskCancellation.finish(signal);
 						onBusyStateChange(null);
 					});
@@ -223,7 +226,7 @@ export function ExtensionsView({
 				subtitle={
 					view.installed.some(item => item.checking)
 						? '正在检查已安装扩展的更新…'
-						: '仅管理 Pi 扩展；搜索框 Enter 后查询官方 Pi package 商店'
+						: '仅管理 Pi 扩展；搜索框 Enter 后查询 npm 上的 Pi package'
 				}
 			/>
 			{/* 加载中不渲染搜索框：否则用户可在安装列表未就绪时提交搜索，抢走安装列表的请求。 */}
@@ -235,15 +238,20 @@ export function ExtensionsView({
 						label="搜索"
 						value={view.query}
 						focused={active && view.focus === 'search' && view.mode !== 'confirm'}
-						placeholder="输入关键词，按 Enter 搜索 Pi 官方扩展商店"
+						placeholder="输入关键词，按 Enter 搜索 Pi package（扩展、Skill、Prompt、主题）"
 						onChange={value => dispatch({type: 'query-input', value})}
 						onFocus={focusSearch}
 						onSubmit={value => {
 							dispatch({type: 'query-input', value});
-							search(0, value);
+							search(0, undefined, value);
 						}}
 					/>
-					{view.searching ? <ListLoadingState message="正在查询 Pi 官方扩展商店..." /> : null}
+					{view.searching ? <ListLoadingState message="正在查询 Pi package..." /> : null}
+					{!view.searching && view.query.trim() && (items.length > 0 || view.typeFilter !== 'all') ? (
+						<text flexShrink={0} fg={colors.muted}>
+							{searchSummary(view)}
+						</text>
+					) : null}
 					{!view.searching && items.length > 0 ? (
 						<ExtensionGrid
 							items={items}
@@ -251,12 +259,10 @@ export function ExtensionsView({
 							cursor={view.cursor}
 							active={active && view.focus === 'grid' && view.mode !== 'confirm'}
 							cardWidth={cardWidth}
-							page={view.query.trim() ? view.page : undefined}
-							total={view.query.trim() ? view.total : undefined}
 						/>
 					) : null}
 					{!view.searching && items.length === 0 ? (
-						<ListEmptyState message={view.query.trim() ? '未找到包含 Pi extension 的 package' : '暂无已安装的 Pi 扩展'} />
+						<ListEmptyState message={view.query.trim() ? '未找到匹配的 Pi package' : '暂无已安装的 Pi 扩展'} />
 					) : null}
 				</>
 			)}
@@ -270,17 +276,13 @@ function ExtensionGrid({
 	installed,
 	cursor,
 	active,
-	cardWidth,
-	page,
-	total
+	cardWidth
 }: {
 	readonly items: readonly PiExtensionPackage[];
 	readonly installed: readonly PiExtensionPackage[];
 	readonly cursor: number;
 	readonly active: boolean;
 	readonly cardWidth: number;
-	readonly page?: number;
-	readonly total?: number;
 }) {
 	const scrollRef = useRef<ScrollBoxRenderable | null>(null);
 	const selectedId = items[cursor] ? extensionCardId(items[cursor]!, cursor) : undefined;
@@ -288,19 +290,13 @@ function ExtensionGrid({
 
 	return (
 		<box flexDirection="column" flexGrow={1} minHeight={0}>
-			{page === undefined || total === undefined ? null : (
-				<text flexShrink={0} fg={colors.muted}>
-					{`第 ${page + 1} 页 · 共 ${total} 个目录结果（PageUp/PageDown 翻页）`}
-				</text>
-			)}
 			<ThemedScrollbox ref={scrollRef} style={{flexGrow: 1, minHeight: 0}} viewportCulling scrollY scrollX={false}>
 				<box flexDirection="row" flexWrap="wrap" columnGap={GRID_GAP}>
 					{items.map((item, index) => (
 						<box key={`${item.source}:${item.name}`} id={extensionCardId(item, index)} width={cardWidth} flexShrink={0}>
 							<ExtensionCard
-								item={item}
+								item={withInstalledUpdateInfo(item, installed)}
 								installed={isExtensionInstalled(item, installed)}
-								installedVersion={findInstalledExtension(item, installed)?.installedVersion}
 								focused={active && index === cursor}
 								width={cardWidth}
 							/>
@@ -377,7 +373,7 @@ export function ExtensionCard({
 					</span>
 				</text>
 				<text fg={colors.muted} selectionBg={colors.selectionBg} selectionFg={colors.selectionFg} wrapMode="none" truncate>
-					<span fg={colors.warning}>{piResourceLabel(item.resourceTypes)}</span>
+					<span fg={colors.warning}>{item.resourceTypesUnknown ? '类型未知' : piResourceLabel(item.resourceTypes)}</span>
 				</text>
 			</box>
 		</Card>
@@ -403,9 +399,7 @@ async function runConfirmed(
 	service: ExtensionsService,
 	action: PendingExtensionAction,
 	dispatch: React.Dispatch<ExtensionsViewAction>,
-	reloadInstalled: (query: string, page: number, onLocal?: () => void) => Promise<void>,
-	query: string,
-	page: number,
+	reload: (onLocal: () => void) => Promise<void>,
 	signal: AbortSignal
 ): Promise<void> {
 	try {
@@ -427,7 +421,7 @@ async function runConfirmed(
 		dispatch({type: 'mutation-done'});
 		toast.success(extensionSuccessMessage(action));
 		// 本机清单刷新后即可结束遮罩，最新版本与下载量在后台补齐。
-		await new Promise<void>(resolve => void reloadInstalled(query, page, resolve).finally(resolve));
+		await new Promise<void>(resolve => void reload(resolve).finally(resolve));
 	} catch (reason) {
 		if (signal.aborted) return;
 		const message = errorMessage(reason);
@@ -435,6 +429,15 @@ async function runConfirmed(
 		dispatch({type: 'mutation-failed', error: message});
 		toast.error(`${extensionToastSubject(action)} ${extensionActionLabel(action)}失败`);
 	}
+}
+
+function searchSummary(view: ExtensionsViewState): string {
+	return [
+		`第 ${view.page + 1} 页`,
+		`共 ${view.total} 个匹配`,
+		`类型 ${piPackageTypeFilterLabel(view.typeFilter)}`,
+		...(view.unresolved > 0 ? [`${view.unresolved} 个类型读取失败未列出`] : [])
+	].join(' · ');
 }
 
 function extensionActionLabel(action: PendingExtensionAction): string {

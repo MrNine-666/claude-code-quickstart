@@ -246,7 +246,8 @@ function extensionsShortcuts(subMode: ViewSubMode): readonly Shortcut[] {
 			? []
 			: [
 					{command: EXTENSIONS_COMMANDS.PAGE_PREVIOUS, label: '翻页'},
-					{command: EXTENSIONS_COMMANDS.PAGE_NEXT, label: '翻页'}
+					{command: EXTENSIONS_COMMANDS.PAGE_NEXT, label: '翻页'},
+					{command: EXTENSIONS_COMMANDS.FILTER_TYPE, label: '切换类型'}
 				];
 	const uninstallShortcut: readonly ShortcutSpec[] =
 		subMode === 'grid-uninstalled' ? [] : [{command: EXTENSIONS_COMMANDS.UNINSTALL, label: '卸载'}];

@@ -306,7 +306,8 @@ export const EXTENSIONS_COMMANDS = {
 	UPDATE_ALL: 'extensions:update-all',
 	UNINSTALL: 'extensions:uninstall',
 	PAGE_PREVIOUS: 'extensions:page-previous',
-	PAGE_NEXT: 'extensions:page-next'
+	PAGE_NEXT: 'extensions:page-next',
+	FILTER_TYPE: 'extensions:filter-type'
 } as const;
 
 export const extensionsBindings: Binding[] = commandBindings({
@@ -320,7 +321,8 @@ export const extensionsBindings: Binding[] = commandBindings({
 	[EXTENSIONS_COMMANDS.UPDATE_ALL]: 'a',
 	[EXTENSIONS_COMMANDS.UNINSTALL]: 'd',
 	[EXTENSIONS_COMMANDS.PAGE_PREVIOUS]: 'pageup',
-	[EXTENSIONS_COMMANDS.PAGE_NEXT]: 'pagedown'
+	[EXTENSIONS_COMMANDS.PAGE_NEXT]: 'pagedown',
+	[EXTENSIONS_COMMANDS.FILTER_TYPE]: 'f'
 });
 
 // ------------------------------------------------------------

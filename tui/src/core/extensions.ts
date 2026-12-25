@@ -15,11 +15,18 @@ export const PI_MCP_ADAPTER_ID = 'pi-mcp-adapter';
 export const PI_MCP_ADAPTER_SPEC = 'npm:pi-mcp-adapter';
 export const PI_PACKAGE_KEYWORD = 'pi-package';
 export const PI_EXTENSION_SEARCH_PAGE_SIZE = 20;
-export const PI_PACKAGE_CATALOG_SEARCH_URL = 'https://registry.npmjs.org/-/v1/search';
+/** npm Registry 单次搜索的上限；匹配、排序与分页都在这批候选内完成。 */
+const PI_PACKAGE_SEARCH_CANDIDATE_LIMIT = 250;
+const PI_PACKAGE_MANIFEST_CONCURRENCY = 20;
+const NPM_REGISTRY_URL = 'https://registry.npmjs.org';
+export const PI_PACKAGE_CATALOG_SEARCH_URL = `${NPM_REGISTRY_URL}/-/v1/search`;
 export const PI_PACKAGE_CATALOG_DETAILS_URL = 'https://pi.dev/packages';
 export const PI_PACKAGE_DOWNLOADS_URL = 'https://api.npmjs.org/downloads/point/last-month';
 
 export type PiPackageResourceKind = 'extension' | 'skill' | 'prompt' | 'theme';
+/** other：manifest 未声明任何 pi 资源（可能使用约定目录）。 */
+export type PiPackageTypeFilter = 'all' | PiPackageResourceKind | 'other';
+export const PI_PACKAGE_TYPE_FILTERS: readonly PiPackageTypeFilter[] = ['all', 'extension', 'skill', 'prompt', 'theme', 'other'];
 
 export type PiExtensionPackage = {
 	readonly name: string;
@@ -31,8 +38,10 @@ export type PiExtensionPackage = {
 	/** 已读取本机清单，Registry 最新版本仍在查询。 */
 	readonly checking?: boolean;
 	readonly description: string;
-	readonly type: PiPackageResourceKind;
+	/** manifest 未声明 pi 资源时为空。 */
 	readonly resourceTypes: readonly PiPackageResourceKind[];
+	/** 搜索命中但 manifest 读取失败，不能当作“未声明资源”。 */
+	readonly resourceTypesUnknown?: boolean;
 	readonly author: string;
 	readonly monthlyDownloads?: number;
 	readonly publishedAt?: string;
@@ -80,6 +89,8 @@ export type PiExtensionSearchPage = {
 	readonly total: number;
 	readonly hasPrevious: boolean;
 	readonly hasNext: boolean;
+	/** 按类型筛选时，因 manifest 读取失败而无法归类、未列出的 package 数。 */
+	readonly unresolved?: number;
 };
 
 type ExtensionCatalogResponse = {
@@ -134,7 +145,11 @@ export function isPiTeamMaintained(manifest: Pick<PiExtensionManifest, 'author' 
 
 export function piResourceLabel(types: readonly PiPackageResourceKind[]): string {
 	const labels: Record<PiPackageResourceKind, string> = {extension: 'extension', skill: 'skill', prompt: 'prompt', theme: 'theme'};
-	return types.map(type => labels[type]).join('、');
+	return types.map(type => labels[type]).join('、') || '其他';
+}
+
+export function piPackageTypeFilterLabel(filter: PiPackageTypeFilter): string {
+	return filter === 'all' ? '全部' : piResourceLabel(filter === 'other' ? [] : [filter]);
 }
 
 function repositoryUrl(value: unknown): string {
@@ -170,8 +185,6 @@ export function packageFromManifest(
 	const name = text(manifest.name);
 	if (!name) return null;
 	const resourceTypes = resourceTypesFromPiManifest(manifest);
-	if (resourceTypes.length === 0) return null;
-	const type = resourceTypes.includes('extension') ? 'extension' : resourceTypes[0]!;
 	const version = text(manifest.version);
 	const bugsUrl = options.bugsUrl ?? issueUrl(manifest.bugs);
 	const publishedAt = options.publishedAt ?? latestPublishedAt(manifest);
@@ -180,7 +193,6 @@ export function packageFromManifest(
 		source: options.source ?? `npm:${name}`,
 		version,
 		description: text(manifest.description),
-		type,
 		resourceTypes,
 		author: text(manifest.author) || '未知作者',
 		...(options.monthlyDownloads === undefined ? {} : {monthlyDownloads: options.monthlyDownloads}),
@@ -201,7 +213,6 @@ export function fixedPiMcpAdapterPackage(installed = false): PiExtensionPackage 
 		source: PI_MCP_ADAPTER_SPEC,
 		version: '',
 		description: '为 Pi 提供共享 MCP 定义适配与 Pi-owned overrides',
-		type: 'extension',
 		resourceTypes: ['extension'],
 		author: 'Pi package catalog / community',
 		repository: 'https://pi.dev/packages/pi-mcp-adapter',
@@ -220,7 +231,6 @@ export function installedPiPackagePlaceholder(source: string): PiExtensionPackag
 		source,
 		version: '',
 		description: '已安装的 Pi package；未读取到可公开查询的 manifest',
-		type: 'extension',
 		resourceTypes: ['extension'],
 		author: '未知作者',
 		repository: '',
@@ -248,11 +258,6 @@ export function piPackageDetailsUrl(name: string): string {
 		.join('/')}`;
 }
 
-function npmSearchArgs(query: string, limit = PI_EXTENSION_SEARCH_PAGE_SIZE): string[] {
-	const terms = query.trim() ? [query.trim(), `keywords:${PI_PACKAGE_KEYWORD}`] : [`keywords:${PI_PACKAGE_KEYWORD}`];
-	return ['search', '--json', '--searchlimit', String(limit), ...terms];
-}
-
 function parseJson<T>(raw: string): T | null {
 	try {
 		return JSON.parse(raw) as T;
@@ -265,8 +270,9 @@ type PiCatalogCandidate = {
 	readonly name: string;
 	readonly description: string;
 	readonly version: string;
-	readonly author: unknown;
+	readonly author: string;
 	readonly repository: unknown;
+	readonly searchText: string;
 	readonly monthlyDownloads?: number;
 	readonly publishedAt?: string;
 	readonly bugsUrl?: string;
@@ -278,16 +284,22 @@ function searchItemToCandidate(item: Record<string, unknown>): PiCatalogCandidat
 	if (!keywords.includes(PI_PACKAGE_KEYWORD)) return null;
 	const links = isObject(packageItem.links) ? packageItem.links : undefined;
 	const name = text(packageItem.name);
+	const description = text(packageItem.description);
+	const maintainers = Array.isArray(packageItem.maintainers) ? packageItem.maintainers.map(text).filter(Boolean) : [];
+	const author = text(packageItem.author);
+	const publisher = text(packageItem.publisher);
 	const downloads = isObject(item.downloads) ? item.downloads.monthly : undefined;
 	const monthlyDownloads = typeof downloads === 'number' && Number.isFinite(downloads) ? Math.max(0, Math.floor(downloads)) : undefined;
 	const publishedAt = text(packageItem.date);
 	return name
 		? {
 				name,
-				description: text(packageItem.description),
+				description,
 				version: text(packageItem.version),
-				author: packageItem.author ?? packageItem.publisher ?? packageItem.maintainers,
+				// CI 发布时 publisher 是机器人账号，维护者更接近真实作者。
+				author: author || maintainers[0] || publisher,
 				repository: links?.repository ?? packageItem.repository,
+				searchText: [name, description, ...keywords, author, ...maintainers, publisher].join(' ').toLowerCase(),
 				...(monthlyDownloads === undefined ? {} : {monthlyDownloads}),
 				...(publishedAt ? {publishedAt} : {}),
 				...(text(links?.bugs) ? {bugsUrl: text(links?.bugs)} : {})
@@ -295,45 +307,90 @@ function searchItemToCandidate(item: Record<string, unknown>): PiCatalogCandidat
 		: null;
 }
 
-type CatalogPagePayload = {
-	readonly objects: readonly unknown[];
-	readonly total: number;
-};
-
-function catalogPageFromPayload(payload: unknown): CatalogPagePayload {
-	if (Array.isArray(payload)) return {objects: payload, total: payload.length};
-	if (!isObject(payload) || !Array.isArray(payload.objects)) throw new Error('官方 Pi package 目录返回了无效 JSON');
-	const total = typeof payload.total === 'number' && Number.isFinite(payload.total) ? Math.max(0, payload.total) : payload.objects.length;
-	return {objects: payload.objects, total};
+/** 与 pi.dev/packages 一致：标点等同空格，所有词都须命中，不分顺序、不容错。 */
+function searchTerms(query: string): readonly string[] {
+	return query
+		.toLowerCase()
+		.split(/[^\p{L}\p{N}]+/u)
+		.filter(Boolean);
 }
 
-async function inspectCatalogCandidates(
+async function searchPiPackageCandidates(query: string, request: ExtensionCatalogRequest): Promise<readonly PiCatalogCandidate[]> {
+	const url = new URL(PI_PACKAGE_CATALOG_SEARCH_URL);
+	url.searchParams.set('text', [query.trim(), `keywords:${PI_PACKAGE_KEYWORD}`].filter(Boolean).join(' '));
+	url.searchParams.set('size', String(PI_PACKAGE_SEARCH_CANDIDATE_LIMIT));
+	const response = await request(url.toString(), {headers: {accept: 'application/json'}});
+	if (!response.ok) throw new Error(`npm Pi package 搜索失败 (HTTP ${response.status})`);
+	const payload = await response.json();
+	if (!isObject(payload) || !Array.isArray(payload.objects)) throw new Error('npm Pi package 搜索返回了无效 JSON');
+	const terms = searchTerms(query);
+	return payload.objects
+		.filter(isObject)
+		.map(searchItemToCandidate)
+		.filter((item): item is PiCatalogCandidate => item !== null && terms.every(term => item.searchText.includes(term)))
+		.sort((a, b) => (b.monthlyDownloads ?? -1) - (a.monthlyDownloads ?? -1));
+}
+
+/** 以 name@version 为键；npm 已发布版本不可变，可在会话内安全复用。 */
+export type PiPackageManifestCache = Map<string, PiExtensionManifest>;
+
+async function fetchCandidateManifest(
+	candidate: PiCatalogCandidate,
+	request: ExtensionCatalogRequest,
+	cache: PiPackageManifestCache
+): Promise<PiExtensionManifest | null> {
+	const key = `${candidate.name}@${candidate.version}`;
+	const cached = cache.get(key);
+	if (cached) return cached;
+	try {
+		const url = `${NPM_REGISTRY_URL}/${encodeURIComponent(candidate.name)}/${encodeURIComponent(candidate.version || 'latest')}`;
+		const response = await request(url, {headers: {accept: 'application/json'}});
+		if (!response.ok) throw new Error(`HTTP ${response.status}`);
+		const manifest = await response.json();
+		if (!isObject(manifest) || typeof manifest.name !== 'string') throw new Error('无效 manifest');
+		cache.set(key, manifest as PiExtensionManifest);
+		return manifest as PiExtensionManifest;
+	} catch (reason) {
+		console.error(`[extensions] 读取 ${key} manifest 失败`, reason);
+		return null;
+	}
+}
+
+async function resolveCandidates(
 	candidates: readonly PiCatalogCandidate[],
-	exec: typeof execCommand
+	request: ExtensionCatalogRequest,
+	cache: PiPackageManifestCache
 ): Promise<readonly PiExtensionPackage[]> {
-	const inspected = await Promise.all(
-		candidates.map(async candidate => {
-			try {
-				const detail = await exec('npm', ['view', `${candidate.name}@latest`, '--json'], {timeout: 30000});
-				if (detail.code !== 0) return null;
-				const manifest = parseJson<PiExtensionManifest>(detail.stdout || '');
-				const packageInfo = manifest
-					? packageFromManifest(manifest, {
-							catalogListed: true,
-							monthlyDownloads: candidate.monthlyDownloads,
-							publishedAt: candidate.publishedAt,
-							bugsUrl: candidate.bugsUrl
-						})
-					: null;
-				// A keyword hit alone is not enough: only packages with a real `pi.extensions`
-				// resource are installable from the extension list.
-				return packageInfo?.resourceTypes.includes('extension') ? packageInfo : null;
-			} catch {
-				return null;
-			}
-		})
-	);
-	return inspected.filter((item): item is PiExtensionPackage => item !== null);
+	const resolved: PiExtensionPackage[] = new Array(candidates.length);
+	let next = 0;
+	const worker = async (): Promise<void> => {
+		while (next < candidates.length) {
+			const index = next++;
+			const candidate = candidates[index]!;
+			const manifest = await fetchCandidateManifest(candidate, request, cache);
+			const {name, version, description, repository} = candidate;
+			resolved[index] = {
+				...packageFromManifest(
+					{name, version, description, repository, ...manifest, author: text(manifest?.author) || candidate.author},
+					{
+						catalogListed: true,
+						monthlyDownloads: candidate.monthlyDownloads,
+						publishedAt: candidate.publishedAt,
+						bugsUrl: candidate.bugsUrl
+					}
+				)!,
+				...(manifest ? {} : {resourceTypesUnknown: true})
+			};
+		}
+	};
+	await Promise.all(Array.from({length: PI_PACKAGE_MANIFEST_CONCURRENCY}, worker));
+	return resolved;
+}
+
+function matchesTypeFilter(item: PiExtensionPackage, filter: PiPackageTypeFilter): boolean {
+	if (filter === 'all') return true;
+	if (item.resourceTypesUnknown) return false;
+	return filter === 'other' ? item.resourceTypes.length === 0 : item.resourceTypes.includes(filter);
 }
 
 export async function requestPiPackageCatalog(
@@ -379,81 +436,34 @@ export function fetchPiPackageMonthlyDownloads(name: string, request: ExtensionC
 	return monthlyDownloadsForNpmPackage(displayPackageName(name), request);
 }
 
-function registrySearchUrl(query: string, page: number, pageSize: number): string {
-	const url = new URL(PI_PACKAGE_CATALOG_SEARCH_URL);
-	url.searchParams.set('text', [query.trim(), `keywords:${PI_PACKAGE_KEYWORD}`].filter(Boolean).join(' '));
-	url.searchParams.set('size', String(pageSize));
-	url.searchParams.set('from', String(page * pageSize));
-	return url.toString();
-}
-
-async function searchPiPackageCatalogViaRegistry(
-	query: string,
-	page: number,
-	exec: typeof execCommand,
-	request: ExtensionCatalogRequest
-): Promise<PiExtensionSearchPage> {
-	const response = await request(registrySearchUrl(query, page, PI_EXTENSION_SEARCH_PAGE_SIZE), {
-		headers: {accept: 'application/json'}
-	});
-	if (!response.ok) throw new Error(`官方 Pi package 目录搜索失败 (HTTP ${response.status})`);
-	const payload = catalogPageFromPayload(await response.json());
-	const candidates = payload.objects
-		.filter(isObject)
-		.map(searchItemToCandidate)
-		.filter((item): item is PiCatalogCandidate => item !== null);
-	const items = await inspectCatalogCandidates(candidates, exec);
-	return {
-		items,
-		page,
-		pageSize: PI_EXTENSION_SEARCH_PAGE_SIZE,
-		total: payload.total,
-		hasPrevious: page > 0,
-		hasNext: (page + 1) * PI_EXTENSION_SEARCH_PAGE_SIZE < payload.total
-	};
-}
-
-async function searchPiPackageCatalogViaNpm(query: string, page: number, exec: typeof execCommand): Promise<PiExtensionSearchPage> {
-	const limit = Math.min(250, (page + 1) * PI_EXTENSION_SEARCH_PAGE_SIZE);
-	const result = await exec('npm', npmSearchArgs(query, limit), {timeout: 30000});
-	if (result.code !== 0) throw new Error(result.stderr || `npm package 目录搜索失败 (exit ${result.code})`);
-	const parsed = parseJson<unknown>(result.stdout || '[]');
-	const payload = catalogPageFromPayload(parsed);
-	const candidates = payload.objects
-		.slice(page * PI_EXTENSION_SEARCH_PAGE_SIZE, (page + 1) * PI_EXTENSION_SEARCH_PAGE_SIZE)
-		.filter(isObject)
-		.map(searchItemToCandidate)
-		.filter((item): item is PiCatalogCandidate => item !== null);
-	const items = await inspectCatalogCandidates(candidates, exec);
-	const total = Math.max(payload.total, payload.objects.length);
-	return {
-		items,
-		page,
-		pageSize: PI_EXTENSION_SEARCH_PAGE_SIZE,
-		total,
-		hasPrevious: page > 0,
-		hasNext: (page + 1) * PI_EXTENSION_SEARCH_PAGE_SIZE < total || payload.objects.length >= limit
-	};
-}
-
 export async function searchPiPackageCatalogPage(
 	query = '',
 	page = 0,
-	deps: Pick<ExtensionCommandDeps, 'exec' | 'request'> = {}
+	typeFilter: PiPackageTypeFilter = 'all',
+	deps: Pick<ExtensionCommandDeps, 'request'> & {readonly manifests?: PiPackageManifestCache} = {}
 ): Promise<PiExtensionSearchPage> {
-	const normalizedPage = Math.max(0, Math.floor(page));
-	const exec = deps.exec ?? execCommand;
-	// Tests and embedders that inject only an exec seam retain the npm CLI path. The
-	// production default uses the registry's explicit `from`/`size` pagination.
-	if (deps.request || exec === execCommand) {
-		return searchPiPackageCatalogViaRegistry(query, normalizedPage, exec, deps.request ?? requestPiPackageCatalog);
-	}
-	return searchPiPackageCatalogViaNpm(query, normalizedPage, exec);
-}
-
-export async function searchPiPackageCatalog(query = '', exec: typeof execCommand = execCommand): Promise<readonly PiExtensionPackage[]> {
-	const page = await searchPiPackageCatalogPage(query, 0, {exec});
-	return page.items;
+	const request = deps.request ?? requestPiPackageCatalog;
+	const cache = deps.manifests ?? new Map();
+	const pageIndex = Math.max(0, Math.floor(page));
+	const start = pageIndex * PI_EXTENSION_SEARCH_PAGE_SIZE;
+	const end = start + PI_EXTENSION_SEARCH_PAGE_SIZE;
+	const matches = await searchPiPackageCandidates(query, request);
+	const pageOf = (items: readonly PiExtensionPackage[], total: number): PiExtensionSearchPage => ({
+		items,
+		page: pageIndex,
+		pageSize: PI_EXTENSION_SEARCH_PAGE_SIZE,
+		total,
+		hasPrevious: pageIndex > 0,
+		hasNext: end < total
+	});
+	// 类型只在 manifest 里：不筛选时只读当前页，筛选时必须先读完全部匹配项。
+	if (typeFilter === 'all') return pageOf(await resolveCandidates(matches.slice(start, end), request, cache), matches.length);
+	const resolved = await resolveCandidates(matches, request, cache);
+	const filtered = resolved.filter(item => matchesTypeFilter(item, typeFilter));
+	return {
+		...pageOf(filtered.slice(start, end), filtered.length),
+		unresolved: resolved.filter(item => item.resourceTypesUnknown).length
+	};
 }
 
 export async function inspectPiPackage(
@@ -470,7 +480,7 @@ export async function inspectPiPackage(
 		catalogListed: true,
 		source: name.startsWith('npm:') ? name : `npm:${manifestName}`
 	});
-	if (!packageInfo || !packageInfo.resourceTypes.includes('extension') || !request) return packageInfo;
+	if (!packageInfo || !request) return packageInfo;
 	const monthlyDownloads = await fetchPiPackageMonthlyDownloads(manifestName, request);
 	return monthlyDownloads === undefined ? packageInfo : {...packageInfo, monthlyDownloads};
 }

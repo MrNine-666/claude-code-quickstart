@@ -1,4 +1,9 @@
-import type {PiExtensionPackage, PiExtensionSearchPage} from '../core/extensions.js';
+import {
+	PI_PACKAGE_TYPE_FILTERS,
+	type PiExtensionPackage,
+	type PiExtensionSearchPage,
+	type PiPackageTypeFilter
+} from '../core/extensions.js';
 
 export type ExtensionsFocus = 'search' | 'grid';
 export type ExtensionsViewMode = 'installed' | 'search' | 'confirm';
@@ -17,11 +22,14 @@ export type ExtensionsViewState = {
 	readonly mode: ExtensionsViewMode;
 	readonly focus: ExtensionsFocus;
 	readonly query: string;
+	/** 仅作用于商店搜索结果；清空搜索框时复位。 */
+	readonly typeFilter: PiPackageTypeFilter;
 	readonly installed: readonly PiExtensionPackage[];
 	readonly searchResults: readonly PiExtensionPackage[];
 	readonly cursor: number;
 	readonly page: number;
 	readonly total: number;
+	readonly unresolved: number;
 	readonly hasPrevious: boolean;
 	readonly hasNext: boolean;
 	readonly loading: boolean;
@@ -37,7 +45,7 @@ export type ExtensionsViewAction =
 	| {readonly type: 'query-input'; readonly value: string}
 	| {readonly type: 'focus-search'}
 	| {readonly type: 'focus-grid'}
-	| {readonly type: 'search-start'; readonly page: number}
+	| {readonly type: 'search-start'; readonly page: number; readonly typeFilter: PiPackageTypeFilter}
 	| {readonly type: 'search-done'; readonly result: PiExtensionSearchPage}
 	| {readonly type: 'search-failed'; readonly error: string}
 	| {readonly type: 'move'; readonly direction: 'up' | 'down' | 'left' | 'right'; readonly columns: number}
@@ -52,17 +60,23 @@ export function createInitialExtensionsViewState(): ExtensionsViewState {
 		mode: 'installed',
 		focus: 'grid',
 		query: '',
+		typeFilter: 'all',
 		installed: [],
 		searchResults: [],
 		cursor: 0,
 		page: 0,
 		total: 0,
+		unresolved: 0,
 		hasPrevious: false,
 		hasNext: false,
 		loading: true,
 		searching: false,
 		mutating: false
 	};
+}
+
+export function nextTypeFilter(current: PiPackageTypeFilter): PiPackageTypeFilter {
+	return PI_PACKAGE_TYPE_FILTERS[(PI_PACKAGE_TYPE_FILTERS.indexOf(current) + 1) % PI_PACKAGE_TYPE_FILTERS.length]!;
 }
 
 export function visibleExtensions(state: ExtensionsViewState): readonly PiExtensionPackage[] {
@@ -92,6 +106,15 @@ export function findInstalledExtension(
 	);
 }
 
+/**
+ * 搜索结果的版本来自 npmjs.org，而安装/更新走用户配置的 npm 源；镜像滞后时两者不同。
+ * 已安装项的更新判断只用 loadInstalled 从用户 npm 源读到的版本，避免提示装不到的更新。
+ */
+export function withInstalledUpdateInfo(item: PiExtensionPackage, installed: readonly PiExtensionPackage[]): PiExtensionPackage {
+	const local = findInstalledExtension(item, installed);
+	return local ? {...item, installedVersion: local.installedVersion, version: local.version, checking: local.checking} : item;
+}
+
 export function reduceExtensionsViewState(state: ExtensionsViewState, action: ExtensionsViewAction): ExtensionsViewState {
 	switch (action.type) {
 		case 'installed-loaded':
@@ -110,10 +133,12 @@ export function reduceExtensionsViewState(state: ExtensionsViewState, action: Ex
 				...state,
 				query,
 				mode: query.trim() ? 'search' : 'installed',
+				typeFilter: query.trim() ? state.typeFilter : 'all',
 				searchResults: query.trim() ? [] : state.searchResults,
 				cursor: 0,
 				page: 0,
 				total: 0,
+				unresolved: 0,
 				hasPrevious: false,
 				hasNext: false,
 				errorText: undefined
@@ -132,6 +157,7 @@ export function reduceExtensionsViewState(state: ExtensionsViewState, action: Ex
 				searchResults: [],
 				cursor: 0,
 				page: action.page,
+				typeFilter: action.typeFilter,
 				errorText: undefined
 			};
 		case 'search-done':
@@ -144,6 +170,7 @@ export function reduceExtensionsViewState(state: ExtensionsViewState, action: Ex
 				cursor: 0,
 				page: action.result.page,
 				total: action.result.total,
+				unresolved: action.result.unresolved ?? 0,
 				hasPrevious: action.result.hasPrevious,
 				hasNext: action.result.hasNext,
 				errorText: undefined

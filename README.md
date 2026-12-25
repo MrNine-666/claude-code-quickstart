@@ -163,7 +163,7 @@ Pi MCP 需要 **Pi >=1.0.0**。修改后在 Pi 中运行 `/reload` 或重开会�
 
 ![Skills 管理](./assets/screenshots/tui-skills.png)
 
-**7）扩展**：给 Pi 装扩展。空搜索框列出已装的，输入关键词按 `Enter` 搜索官方目录；`Enter` 安装 / 更新，`A` 更新全部，`D` 卸载。卸载只删扩展本身，不动你的设置和凭据。
+**7）扩展**：给 Pi 装扩展。空搜索框列出已装的，输入关键词按 `Enter` 搜索 npm 上的 Pi package（扩展、Skill、Prompt、主题），`F` 切换类型；`Enter` 安装 / 更新，`A` 更新全部，`D` 卸载。卸载只删扩展本身，不动你的设置和凭据。
 
 ![扩展管理](./assets/screenshots/tui-extensions.png)
 

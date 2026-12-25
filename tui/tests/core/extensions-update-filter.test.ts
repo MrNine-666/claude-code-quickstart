@@ -1,7 +1,11 @@
 import {describe, expect, test} from 'bun:test';
 import type {KeyEvent} from '@opentui/core';
 import {installedPiPackagePlaceholder, piExtensionUpdateStatus, type PiExtensionPackage} from '../../src/core/extensions.js';
-import {createInitialExtensionsViewState, type PendingExtensionAction} from '../../src/state/extensions-view-state.js';
+import {
+	createInitialExtensionsViewState,
+	withInstalledUpdateInfo,
+	type PendingExtensionAction
+} from '../../src/state/extensions-view-state.js';
 import {handleExtensionsKey, type ExtensionsViewInputHandlers} from '../../src/views/extensions/extensions-view-input.js';
 
 function item(name: string, current: string, latest: string): PiExtensionPackage {
@@ -94,9 +98,14 @@ describe('extension update eligibility', () => {
 		expect(press('enter', [unknown]).actions).toEqual([{kind: 'update', name: unknown.name, source: unknown.source}]);
 	});
 	test('search uses installed version and exact installed source, not catalog source', () => {
-		const local = {...item('extension', '1.0.0', '1.0.0'), source: 'npm:extension@^1.0.0'};
-		const remote = {...local, installed: false, installedVersion: undefined, source: 'npm:extension', version: '2.0.0'};
+		const local = {...item('extension', '1.0.0', '2.0.0'), source: 'npm:extension@^1.0.0'};
+		const remote = {...local, installed: false, installedVersion: undefined, source: 'npm:extension'};
 		expect(press('enter', [local], [remote]).actions).toEqual([{kind: 'update', name: local.name, source: local.source}]);
-		expect(press('enter', [local], [{...remote, version: '1.0.0'}])).toEqual({actions: [], confirmations: [], skipped: 1});
+	});
+	test('镜像源滞后时，搜索到的更高官方版本不提示更新', () => {
+		const local = item('extension', '1.0.4', '1.0.4');
+		const remote = {...local, installed: false, installedVersion: undefined, source: 'npm:extension', version: '1.0.5'};
+		expect(piExtensionUpdateStatus(withInstalledUpdateInfo(remote, [local]))).toBe('current');
+		expect(press('enter', [local], [remote])).toEqual({actions: [], confirmations: [], skipped: 1});
 	});
 });

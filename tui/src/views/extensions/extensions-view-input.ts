@@ -1,9 +1,11 @@
 import type {KeyEvent} from '@opentui/core';
-import {piExtensionUpdateStatus, type PiExtensionPackage} from '../../core/extensions.js';
+import {piExtensionUpdateStatus, type PiExtensionPackage, type PiPackageTypeFilter} from '../../core/extensions.js';
 import {
 	isExtensionInstalled,
 	findInstalledExtension,
+	nextTypeFilter,
 	selectedExtension,
+	withInstalledUpdateInfo,
 	type ExtensionsViewAction,
 	type ExtensionsViewState,
 	type PendingExtensionAction
@@ -11,7 +13,8 @@ import {
 
 export type ExtensionsViewInputHandlers = {
 	readonly dispatch: (action: ExtensionsViewAction) => void;
-	readonly onSearch: (page: number) => void;
+	/** 省略 typeFilter 时沿用当前筛选。 */
+	readonly onSearch: (page: number, typeFilter?: PiPackageTypeFilter) => void;
 	readonly onOpenExternal: (item: PiExtensionPackage) => void;
 	readonly onOpenConfirm: (action: PendingExtensionAction) => void;
 	readonly onRunConfirm: (action: PendingExtensionAction) => void;
@@ -95,6 +98,11 @@ export function handleExtensionsKey(
 		handlers.onSearch(view.page + 1);
 		return;
 	}
+	if (key === 'f' && view.query.trim()) {
+		keyEvent.preventDefault?.();
+		handlers.onSearch(0, nextTypeFilter(view.typeFilter));
+		return;
+	}
 
 	if (key === 'a') {
 		if (installed.length === 0) return;
@@ -122,8 +130,7 @@ export function handleExtensionsKey(
 		if (!item) return;
 		const local = findInstalledExtension(item, installed);
 		const isInstalled = isExtensionInstalled(item, installed);
-		const updateInfo = {...(local ?? item), version: item.version, checking: item.checking};
-		const status = piExtensionUpdateStatus(updateInfo);
+		const status = piExtensionUpdateStatus(withInstalledUpdateInfo(item, installed));
 		if (isInstalled && status === 'checking') {
 			handlers.onChecking?.();
 			return;

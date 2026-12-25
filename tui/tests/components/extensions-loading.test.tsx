@@ -87,7 +87,7 @@ function press(key: string, installed: readonly PiExtensionPackage[], searchResu
 	return {actions, confirmations, checking};
 }
 
-test('检查中的扩展不参与更新，但可以卸载；搜索结果使用商店最新版本', () => {
+test('检查中的扩展不参与更新，但可以卸载；搜索结果沿用已安装项的检查状态', () => {
 	const local = {...installedPiPackagePlaceholder('npm:ext'), installedVersion: '1.0.0', checking: true};
 	expect(press('enter', [local])).toEqual({actions: [], confirmations: [], checking: 1});
 	expect(press('a', [local, {...local, name: 'other', source: 'npm:other', checking: undefined, version: '2.0.0'}])).toEqual({
@@ -97,7 +97,9 @@ test('检查中的扩展不参与更新，但可以卸载；搜索结果使用�
 	});
 	expect(press('d', [local]).confirmations).toHaveLength(1);
 	const remote = {...local, installed: false, checking: undefined, version: '2.0.0'};
-	expect(press('enter', [local], [remote]).actions).toEqual([{kind: 'update', name: 'ext', source: 'npm:ext'}]);
+	expect(press('enter', [local], [remote])).toEqual({actions: [], confirmations: [], checking: 1});
+	const checked = {...local, checking: undefined, version: '2.0.0'};
+	expect(press('enter', [checked], [remote]).actions).toEqual([{kind: 'update', name: 'ext', source: 'npm:ext'}]);
 });
 
 test('卡片显示检查中，而不是无法检测更新', () => {
@@ -217,6 +219,62 @@ test('页面在远程检查完成前显示已安装扩展和搜索框', async ()
 		pending.resolve([{...local, checking: undefined, version: '1.0.0'}]);
 		for (let i = 0; i < 4; i++) await act(async () => await setup.renderOnce());
 		expect(setup.captureCharFrame()).not.toContain('检查更新中');
+	} finally {
+		act(() => setup.renderer.destroy());
+	}
+});
+
+test('F 切换类型时按新类型重新搜索并显示筛选结果', async () => {
+	const calls: unknown[][] = [];
+	const skill = {...installedPiPackagePlaceholder('npm:demo-skill'), installed: false, resourceTypes: ['skill'] as const};
+	const service = {
+		loadInstalled: async () => [],
+		search: async (...args) => {
+			calls.push(args);
+			const items = args[2] === 'extension' ? [] : [skill];
+			return {items, page: 0, pageSize: 20, total: items.length, hasPrevious: false, hasNext: false};
+		},
+		inspect: async () => null,
+		install: async () => ({ok: false, error: 'unused'}),
+		update: async () => {},
+		remove: async () => {},
+		installMcpAdapter: async () => ({ok: false, error: 'unused'})
+	} satisfies ExtensionsService;
+	const setup = await testRender(
+		<ExtensionsView
+			active
+			agentContext="pi"
+			contentWidth={100}
+			service={service}
+			onBusyStateChange={() => {}}
+			onExitToNav={() => {}}
+		/>,
+		{width: 110, height: 30}
+	);
+	const settle = async () => {
+		for (let i = 0; i < 6; i++) await act(async () => await setup.renderOnce());
+	};
+	try {
+		await settle();
+		await act(async () => setup.mockInput.pressTab());
+		await settle();
+		await act(async () => await setup.mockInput.typeText('demo'));
+		await act(async () => setup.mockInput.pressEnter());
+		await settle();
+		expect(setup.captureCharFrame()).toContain('demo-skill');
+		expect(setup.captureCharFrame()).toContain('共 1 个匹配 · 类型 全部');
+		await act(async () => setup.mockInput.pressKey('f'));
+		await settle();
+		expect(setup.captureCharFrame()).toContain('共 0 个匹配 · 类型 extension');
+		expect(setup.captureCharFrame()).toContain('未找到匹配的 Pi package');
+		await act(async () => setup.mockInput.pressKey('f'));
+		await settle();
+		expect(setup.captureCharFrame()).toContain('共 1 个匹配 · 类型 skill');
+		expect(calls).toEqual([
+			['demo', 0, 'all'],
+			['demo', 0, 'extension'],
+			['demo', 0, 'skill']
+		]);
 	} finally {
 		act(() => setup.renderer.destroy());
 	}
