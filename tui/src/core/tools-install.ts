@@ -23,7 +23,7 @@ import {
 	readCodeGraphServer,
 	readCodexCcgWorkflowVersion
 } from './tools-integrations.js';
-import {refreshNpmGlobalBinPath} from './npm-path.js';
+import {environmentPath, refreshNpmGlobalBinPath, withEnvironmentPath} from './npm-path.js';
 import {DSH_TOOL_ID, detectDshLifecycle, installDsh, type DshDetectionDeps, type DshLifecycleProjection} from './dsh-lifecycle.js';
 
 // 工具安装 core：受管 agent/工具的 registry（单一真理源）+ 安装原语（内部实现层）。
@@ -287,6 +287,20 @@ async function execVersionCommand(
 	}
 }
 
+/** 安装脚本修改的用户 PATH 不会回传给 CCQ；仅为 agy 子进程追加官方目录，保留原有命令优先级。 */
+export function withAgyPath(exec: typeof execCommand): typeof execCommand {
+	if (process.platform !== 'win32' || !process.env.LOCALAPPDATA) return exec;
+	const bin = join(process.env.LOCALAPPDATA, 'agy', 'bin');
+	if (!existsSync(join(bin, 'agy.exe'))) return exec;
+
+	return (command, args, options) => {
+		const env = options?.env ?? process.env;
+		const entries = new Set(environmentPath(env).split(';').filter(Boolean));
+		entries.add(bin);
+		return exec(command, args, {...options, env: withEnvironmentPath(env, [...entries].join(';'))});
+	};
+}
+
 /** 检测单个工具（命令可用性 + 版本）。 */
 export async function detectTool(definition: ToolDefinition, exec: typeof execCommand = execCommand): Promise<ToolStatus> {
 	if (definition.id === DSH_TOOL_ID) {
@@ -303,7 +317,8 @@ export async function detectTool(definition: ToolDefinition, exec: typeof execCo
 	}
 
 	try {
-		const result = await execVersionCommand(definition.command, definition.versionArgs, exec);
+		const run = definition.id === 'AntigravityCli' ? withAgyPath(exec) : exec;
+		const result = await execVersionCommand(definition.command, definition.versionArgs, run);
 		if (result.code !== 0) {
 			return {id: definition.id, installed: false, version: ''};
 		}
@@ -752,9 +767,8 @@ export async function installTool(
 			return {id, success: true, version: installedVersion, lifecycle: dshLifecycle};
 		}
 
-		// CCG Workflow 和 shell-script 类型需要 PATH 更新，安装后立即检测会失败（环境变量未生效）
-		// 信任安装命令的 exit code，成功后直接返回 success（下次刷新检测时自然会识别到）
-		if (definition.kind === 'ccg-init' || definition.kind === 'shell-script') {
+		// CCG Workflow 和 Unix 安装脚本仍需新终端加载环境；Windows agy 走下方版本验证。
+		if (definition.kind === 'ccg-init' || (definition.kind === 'shell-script' && process.platform !== 'win32')) {
 			onProgress?.({level: 'success', message: `${definition.name} 安装成功（重启终端后生效）`, componentId: id});
 			return {id, success: true, version: installedVersion};
 		}
@@ -770,6 +784,10 @@ export async function installTool(
 		}
 
 		const status = await detectTool(definition, exec);
+		if (definition.id === 'AntigravityCli' && status.installed && !status.version) {
+			throw new Error('安装后无法读取 agy --version 的版本号');
+		}
+
 		if (status.installed) {
 			onProgress?.({
 				level: 'success',

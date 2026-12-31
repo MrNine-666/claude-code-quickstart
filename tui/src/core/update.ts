@@ -15,7 +15,8 @@ import {
 	installTool,
 	installCodeGraphIntegration,
 	parseToolVersion,
-	TOOL_DEFINITIONS
+	TOOL_DEFINITIONS,
+	withAgyPath
 } from './tools-install.js';
 import {
 	DSH_TOOL_ID,
@@ -345,9 +346,11 @@ function withNpmLatest(component: UpdateComponent, outdated: NpmOutdated, latest
 	return {...component, latestVersion, hasUpdate: available};
 }
 
+const AGY_TOOL = TOOL_DEFINITIONS.find(definition => definition.id === 'AntigravityCli')!;
+
 /** 未安装不联网，取不到 manifest 时 hasUpdate=null。 */
 async function buildAntigravityStatus(exec: typeof execCommand, deps: CliToolDetectionDeps): Promise<UpdateComponent> {
-	const versionInfo = await getCommandVersion('agy', ['--version'], exec);
+	const versionInfo = await detectTool(AGY_TOOL, exec);
 	const local: UpdateComponent = {
 		id: 'AntigravityCli',
 		name: 'AntigravityCli',
@@ -366,14 +369,14 @@ async function buildAntigravityStatus(exec: typeof execCommand, deps: CliToolDet
 
 /** `agy update` 后重读版本确认结果；退出 0 不等于已更新。 */
 async function updateAntigravity(component: UpdateComponent, exec: typeof execCommand, onProgress?: ProgressCallback): Promise<string> {
-	const instruction = formatCommandInstruction('agy', ['update']);
+	const instruction = formatCommandInstruction(AGY_TOOL.command, ['update']);
 	onProgress?.({level: 'info', message: instruction, componentId: component.id, instruction});
-	const result = await exec('agy', ['update'], {timeout: 300000});
+	const result = await withAgyPath(exec)(AGY_TOOL.command, ['update'], {timeout: 300000});
 	if (result.code !== 0) {
 		throw new Error(`agy update 失败 (exit ${result.code})`);
 	}
 
-	const after = await getCommandVersion('agy', ['--version'], exec);
+	const after = await detectTool(AGY_TOOL, exec);
 	if (!after.installed) throw new Error(`${component.name} 更新后命令不可用`);
 	if (component.latestVersion && hasUpdate(after.version, component.latestVersion) !== false) {
 		throw new Error(`${component.name} 更新后版本仍为 ${after.version || '未知'}`);

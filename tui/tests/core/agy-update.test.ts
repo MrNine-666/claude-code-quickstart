@@ -1,5 +1,8 @@
 import {afterEach, beforeEach, expect, test} from 'bun:test';
+import {mkdirSync, writeFileSync} from 'node:fs';
+import {join} from 'node:path';
 import type {ExecOptions, ExecResult} from '../../src/core/exec.js';
+import {installComponent} from '../../src/core/tools-manage.js';
 import {applyUpdates, checkCliToolUpdates, type UpdateComponent} from '../../src/core/update.js';
 import {createTempHome} from '../helpers/temp-home.js';
 
@@ -83,6 +86,42 @@ const agyComponent: UpdateComponent = {
 	hasUpdate: true
 };
 const noSnapshot = () => 'snapshot';
+
+test.if(process.platform === 'win32')('Windows 安装后 PATH 尚未生效，安装、刷新和更新均能找到官方目录中的 agy', async () => {
+	const previous = process.env.LOCALAPPDATA;
+	const bin = join(home.path, 'Local AppData', 'agy', 'bin');
+	const path = process.env.PATH;
+	try {
+		process.env.LOCALAPPDATA = join(home.path, 'Local AppData');
+		const agy = fakeExec(['1.5.28', '1.5.28', '1.5.29']);
+		const exec = async (command: string, args: readonly string[], options?: ExecOptions) => {
+			if (command === 'powershell') {
+				mkdirSync(bin, {recursive: true});
+				writeFileSync(join(bin, 'agy.exe'), '');
+				return {code: 0, stdout: '', stderr: ''};
+			}
+			if (command === 'agy' && options?.env?.PATH?.split(';').includes(bin)) return agy.exec(command, args);
+			return {code: 1, stdout: '', stderr: 'not found'};
+		};
+		expect(await installComponent('AntigravityCli', undefined, {exec})).toMatchObject({success: true, version: '1.5.28'});
+		const status = await agyStatus(exec, manifestFetch({version: '1.5.29'}).fetchImpl);
+		expect(status).toMatchObject({installed: true, currentVersion: '1.5.28', hasUpdate: true});
+		const result = await applyUpdates([status], undefined, {exec, createSnapshotFn: noSnapshot});
+		expect(result.updatedItems).toEqual(['updated::AntigravityCli::1.5.28->1.5.29']);
+		expect(process.env.PATH).toBe(path);
+	} finally {
+		if (previous === undefined) delete process.env.LOCALAPPDATA;
+		else process.env.LOCALAPPDATA = previous;
+	}
+});
+
+test.if(process.platform === 'win32')('Windows 安装脚本退出 0 但 agy 不可用或没有版本时不报告安装成功', async () => {
+	for (const code of [1, 0]) {
+		const exec = async (command: string) => ({code: command === 'powershell' ? 0 : code, stdout: '', stderr: ''});
+		const result = await installComponent('AntigravityCli', undefined, {exec});
+		expect(result.success).toBe(false);
+	}
+});
 
 test('更新：执行 agy update 并以重读版本确认结果', async () => {
 	const {exec, calls} = fakeExec(['1.5.29']);
